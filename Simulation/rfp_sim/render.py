@@ -31,6 +31,10 @@ GRIPPER_COLOR = (0.62, 0.63, 0.66)
 TUBE_COLOR = (0.18, 0.4, 0.8)
 OPENING_PX = 15  # at 1280 px wide (about 9 mm at the table): barbels go, fins stay
 CAMERA_BODY_M = 0.06  # the camera's own view leaves out the gripper this close behind the lens
+# m: the camera draws nothing nearer. The lens as measured can sit inside the housing's mesh
+# (the robot PC's mount, z 0.143, is 20 mm behind the CAD model's glass): it then saw only the
+# housing, and vision no depth on any fish. The D405 measures nothing nearer than 7 cm.
+NEAR_CLIP_M = 0.05
 TUBE_START_Z = 0.17  # tip link z where the vacuum tube leaves the gripper's plate
 TABLE_THICKNESS = 0.04
 FLOOR_DROP = 0.75  # m from the table top to the floor
@@ -234,7 +238,7 @@ class VirtualCamera:
         camera.position = tuple(pose[:3, 3])
         camera.focal_point = tuple(pose[:3, 3] + pose[:3, 2])
         camera.up = tuple(-pose[:3, 1])
-        camera.clipping_range = (0.01, 4.0)
+        camera.clipping_range = (NEAR_CLIP_M, 4.0)
 
     def read(self, timeout_s: float = 2.0) -> Frame:
         s = self.world.settings

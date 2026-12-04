@@ -776,6 +776,24 @@ def test_the_drawn_gripper_matches_the_settings():
     assert not in_view.any()  # the cups stay just outside the image (33 deg off the axis)
 
 
+def test_a_lens_measured_inside_the_camera_housing_still_sees_the_table():
+    """The mount as measured can put the lens behind the model's glass (on the robot PC 20 mm,
+    after the camera read the table low): the camera then saw only the inside of its housing,
+    no depth anywhere, and vision refused every fish (the benchmark placed none)."""
+    cell = make_workcell()
+    cell.camera = cell.camera.copy()
+    cell.camera[:3, 3] -= 0.02 * cell.camera[:3, 2]  # 2 cm back along the optical axis
+    world = World(cell, settings(), stand_in_fish(0.65), lens=LENS)
+    camera = VirtualCamera(world, {})
+    try:
+        tcp = cell.observation_tcp(cell.observation_poses[0])
+        world.set_joints(world.chain.ik(cell.tip_of_tcp(tcp), world.joints))
+        depth = camera.read().depth
+        assert (depth > 0).mean() > 0.9 and np.median(depth[depth > 0]) > 0.3  # the table
+    finally:
+        camera.close()
+
+
 def test_a_gripper_model_is_imported_into_the_tip_link_frame():
     from rfp_sim.assets import FLANGE_Z, import_gripper
 
