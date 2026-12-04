@@ -60,6 +60,9 @@ PUT_BACK_NEAR = 0.03
 # m into the slow descent before the force is zeroed: moving steadily, the joints' friction
 # is counted in (at rest it isn't)
 ZERO_AFTER = 0.002
+# A drop only the camera reported, then the fish seen on the cups with the arm stopped: the
+# move goes on, this often a grasp at most (then the drop stands)
+SEEN_AGAIN = 2
 
 STEPS = ("pre-grasp", "vacuum on", "approach", "confirm hold", "lift", "carry", "lower",
          "release", "retreat")  # fmt: skip
@@ -529,6 +532,7 @@ class GraspSequence:
         self._seen_floor: float | None = None  # the camera's table where it stopped them
         self._carried = 0  # carry stops reached: a carry planned again goes on from there
         self._watch = True  # the camera's table watched on the way down (run's watch_table)
+        self._seen_again = 0  # drops the camera alone reported, then saw the fish after all
 
     def run(self, plan: GraspPlan, table_z: float | None = None, watch_table: bool = True) -> None:
         """All nine steps. Raises ArmError (the arm stopped at `self.step`) or OperatorStop.
@@ -545,6 +549,7 @@ class GraspSequence:
         self._put_back_z = self._release_z + table - self.workcell.table_z
         self._picked_at = plan.surface[:2, 3].copy()
         self._carried = 0
+        self._seen_again = 0
         self._begin("pre-grasp")
         if plan.reset_first:
             self._move(self._reset_wrist)
@@ -765,26 +770,46 @@ class GraspSequence:
             self.arm.move_ptp(pose, self._moving)
 
     def _move(self, motion: Callable[[], None]) -> None:
-        """Run a motion; E_MOTION is planned again once (Table CS-1), a stop is sorted out."""
-        try:
+        """Run a motion; E_MOTION is planned again once (Table CS-1), a stop is sorted out.
+        A drop the camera alone reported is looked at again with the arm stopped: the fish
+        still on the cups, the motion goes on from there (each motion goes on where it
+        stopped: a straight move to its target, a carry from its stop)."""
+        while True:
             try:
-                motion()
+                try:
+                    motion()
+                except ArmError as e:
+                    if e.code != E_MOTION:
+                        raise
+                    motion()
+                return
+            except MotionAborted as aborted:
+                if aborted.reason != E_DROP:
+                    raise OperatorStop(aborted.reason) from None
+                if not self._still_there():
+                    raise self._drop_error() from None
             except ArmError as e:
-                if e.code != E_MOTION:
-                    raise
-                motion()
-        except MotionAborted as aborted:
-            if aborted.reason != E_DROP:
-                raise OperatorStop(aborted.reason) from None
-            raise self._drop_error() from None
-        except ArmError as e:
-            e.gripper_state = self.gripper.state()
-            if e.tcp_pose is None:
-                e.tcp_pose = self.arm.tcp_pose()
-            if e.code == E_MOTION and self.holding:
-                e.fish_put_back = self._put_back()
-                e.still_holding = self.holding
-            raise
+                e.gripper_state = self.gripper.state()
+                if e.tcp_pose is None:
+                    e.tcp_pose = self.arm.tcp_pose()
+                if e.code == E_MOTION and self.holding:
+                    e.fish_put_back = self._put_back()
+                    e.still_holding = self.holding
+                raise
+
+    def _still_there(self) -> bool:
+        """After the camera alone (no vacuum switch) reported the fish gone: whether it sees
+        the fish on the cups after all, with the arm stopped. Swinging on the bellows, or
+        hanging farther from the lens than when pressed on, it can look gone; let go on that,
+        a fish still held falls wherever the arm is (on the real arm the vacuum went off on
+        the way to the slot). At most SEEN_AGAIN times a grasp."""
+        confirm = getattr(self.hold_check, "confirm", None)
+        if self.gripper.has_switch or confirm is None or self._seen_again >= SEEN_AGAIN:
+            return False
+        if not confirm():
+            return False
+        self._seen_again += 1
+        return True
 
     def _moving(self) -> str | None:
         """The Tick given to the arm: the caller's, then the hold checks (AS-70)."""
@@ -837,15 +862,31 @@ class GraspSequence:
             self.hold_check.stop()
 
     def _drop_error(self) -> ArmError:
-        """The fish is gone (AS-72). The vacuum goes off unless the switch still reports a
-        hold: then vision and the switch disagree, and letting go could drop a held fish."""
+        """The fish is gone (AS-72). The vacuum goes off unless letting go could drop a fish
+        still held where no fish belongs: the switch still reports a hold (vision and the
+        switch disagree), or the camera alone says so (no switch), the arm away from the
+        pick area, the placement zone and where the fish lay. The operator decides then."""
+        seen = getattr(self.hold_check, "last", "")
         error = self._error(E_DROP, f"fish lost during '{self.step}'")
+        if seen:
+            error.message += f" (vision: {seen})"
         if self.gripper.has_switch and error.gripper_state == GripperState.HOLDING:
             error.still_holding = True
             error.message += "; the vacuum switch still reports a hold: vacuum left on"
+        elif not self.gripper.has_switch and not self._lands_where_fish_are():
+            error.still_holding = True
+            error.message += "; only the camera says so, away from where fish lie: vacuum left on"
         else:
             self.let_go()
         return error
+
+    def _lands_where_fish_are(self) -> bool:
+        """Whether a fish let go here falls where fish lie: over the pick area (as plan_grasp
+        counts it), the placement zone, or where it lay."""
+        xy = self.arm.tcp_pose()[:2, 3]
+        cell = self.workcell
+        lay = self._picked_at is not None and np.linalg.norm(xy - self._picked_at) <= PUT_BACK_NEAR
+        return bool(lay or cell.in_pick_area(xy) or cell.placement_zone.contains(xy))
 
     def _put_back(self) -> bool:
         """After a failed move with a fish on the cups: set it down where the arm is, if

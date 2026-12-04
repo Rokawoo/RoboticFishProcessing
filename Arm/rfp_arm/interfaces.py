@@ -120,3 +120,7 @@ class HoldCheck(Protocol):
         """Called while the fish is carried. True once the fish is gone."""
 
     def stop(self) -> None: ...
+
+    # Optional (looked up with getattr; a check without them is taken at its word):
+    # confirm() -> bool: with the arm stopped after lost(), whether the fish is there after
+    #     all (the grasp then goes on); `last`: str, the verdict that called it gone, in words.

@@ -730,6 +730,61 @@ def test_without_a_switch_vision_confirms_the_hold_and_reports_the_drop():
     assert rig.gripper.state() == GripperState.VACUUM_OFF
 
 
+class Between:
+    """A HoldCheck that calls the fish gone (`times` times) while the cups are between the
+    pick area and the placement zone (y 0.15-0.30 in the test cell), where no fish lies;
+    `there`: what its second look, with the arm stopped, says."""
+
+    def __init__(self, arm, there, times=1):
+        self.arm, self.there, self.times = arm, there, times
+        self.called = self.confirmed = 0
+        self.last = ""
+
+    def start(self) -> bool:
+        return True
+
+    def lost(self) -> bool:
+        if self.called < self.times and 0.18 < self.arm.tcp_pose()[1, 3] < 0.27:
+            self.called += 1
+            self.last = "not seen (close surface 12%)"
+            return True
+        return False
+
+    def confirm(self) -> bool:
+        self.confirmed += 1
+        return self.there
+
+    def stop(self) -> None:
+        pass
+
+
+def test_a_drop_only_the_camera_saw_is_looked_at_again_and_the_carry_goes_on():
+    rig = Rig(gripper=BlindGripper())
+    rig.sequence.hold_check = hold = Between(rig.arm, there=True)
+    rig.run()  # placed: the fish was on the cups after all
+    assert hold.called == hold.confirmed == 1 and rig.steps[-2:] == ["release", "retreat"]
+    assert rig.gripper.events == ["vacuum on", "release"]  # the vacuum off at the slot only
+    assert np.allclose(rig.arm.tcp_pose()[:2, 3], SLOT)
+
+
+def test_a_drop_only_the_camera_saw_away_from_where_fish_lie_leaves_the_vacuum_on():
+    """On the real arm (no vacuum switch) the vacuum went off on the way to the slot: a fish
+    still on the cups would fall where no fish belongs. The operator decides then."""
+    rig = Rig(gripper=BlindGripper())
+    rig.sequence.hold_check = Between(rig.arm, there=False)
+    error = rig.fails()
+    assert error.code == E_DROP and error.still_holding and rig.sequence.holding
+    assert "vacuum left on" in error.message and "close surface 12%" in error.message
+    assert rig.gripper.events == ["vacuum on"] and 0.15 < error.tcp_pose[1, 3] < 0.30
+    rig.sequence.let_go()  # the operator's decision, the fish supported
+    assert rig.gripper.events == ["vacuum on", "release"] and not rig.sequence.holding
+    # The camera seeing it again each time: the drop stands after SEEN_AGAIN looks
+    rig = Rig(gripper=BlindGripper())
+    rig.sequence.hold_check = hold = Between(rig.arm, there=True, times=99)
+    error = rig.fails()
+    assert error.code == E_DROP and error.still_holding and hold.confirmed == 2
+
+
 class StuckGripper(SimGripper):
     def release(self) -> None:
         self.events.append("release")  # the valve doesn't open: the vacuum stays

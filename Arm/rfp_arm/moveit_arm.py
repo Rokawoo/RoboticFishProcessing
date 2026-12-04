@@ -615,6 +615,11 @@ class MoveItArm:
                     raise ArmError(E_MOTION, "the move didn't finish in time")
         except BaseException as stopped:  # also Ctrl+C: never leave a trajectory running
             self._cancel(handle, finished)
+            if isinstance(stopped, MotionAborted):  # still before the caller looks or plans
+                try:  # again from here (MoveIt refuses a start state still moving)
+                    self._settle()
+                except ArmError:
+                    pass
             if isinstance(stopped, ArmError) and stopped.tcp_pose is None:
                 stopped.tcp_pose = self._tcp_or_none()
             raise

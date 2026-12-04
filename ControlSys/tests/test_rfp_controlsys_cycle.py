@@ -59,6 +59,7 @@ class Hold:
 
     def __init__(self):
         self.cues, self.lost_at, self.updates, self.active = ["depth"], None, 0, False
+        self.back_at = None  # update number from which a fish called gone is seen again
 
     def set_background(self, frame):
         pass
@@ -70,7 +71,10 @@ class Hold:
     def update(self, frame):
         self.updates += 1
         gone = self.lost_at is not None and self.updates >= self.lost_at
-        return type("Status", (), {"dropped": gone, "__str__": lambda s: "not seen"})()
+        if gone and self.back_at is not None and self.updates >= self.back_at:
+            gone = False  # seen again (the arm stopped)
+        text = "not seen" if gone else "held"
+        return type("Status", (), {"dropped": gone, "held": not gone, "__str__": lambda s: text})()
 
     def stop(self):
         self.active = False
@@ -344,6 +348,18 @@ def test_vision_reports_a_drop_when_no_switch_can():
     blind.gripper = blind.cycle.gripper = Blind(blind.table, blind.arm)
     blind.table.hold.cues = []
     assert blind.run(max_cycles=1).successes == 1  # lifting blind, when the settings allow it
+
+
+def test_a_drop_the_camera_alone_saw_is_looked_at_again_before_the_vacuum_goes_off():
+    class Blind(TableGripper):
+        has_switch = False
+
+    rig = Rig(A, vision_hold=True)
+    rig.gripper = rig.cycle.gripper = Blind(rig.table, rig.arm)
+    rig.table.hold.lost_at, rig.table.hold.back_at = 6, 7  # the next frame shows it again
+    report = rig.run(max_cycles=1)
+    assert report.successes == 1 and report.failures == {} and rig.operator.alerts == []
+    assert any("on the cups after all" in str(s) for s in rig.operator.states)
 
 
 def test_arm_faults_stop_the_run_until_the_operator_resets():

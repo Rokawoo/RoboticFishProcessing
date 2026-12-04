@@ -81,6 +81,7 @@ DEFAULT_LENGTH = 0.6  # m: a fish's expected length when vision's settings don't
 LOOK_HEIGHT = 0.45
 LENS_WARNING_DEG = 2.0  # the camera's view this much wider or narrower than the setting: say so
 STILL_AIMED = 0.02  # m: a fish's estimated middle moved less, the next look aims the same
+CONFIRM_FRAMES = 10  # new frames looked at, the arm stopped, before a drop the camera saw stands
 
 
 class RunStopped(Exception):
@@ -1081,11 +1082,13 @@ class _VisionHold:
     def __init__(self, cycle: PickPlaceCycle):
         self._cycle = cycle
         self._seen = -1
+        self.last = ""  # the verdict that called the fish gone, in words (the failure's detail)
 
     def start(self) -> bool:
         cycle = self._cycle
         camera = cycle.workcell.camera_of_tcp(cycle.arm.tcp_pose())
         table = float(camera[2, 3] - cycle.workcell.table_z)  # the camera looks about down
+        self.last = ""
         try:
             cues = cycle.vision.hold.start(cycle.vision.frame(), table_distance=table)
         except CameraError:
@@ -1104,8 +1107,28 @@ class _VisionHold:
         status = cycle.vision.hold.update(frame)
         cycle._hold_text = f"hold: {status}"
         if status.dropped:
+            self.last = str(status)
             cycle.console.info(f"vision: the fish is gone ({status})")
         return status.dropped
+
+    def confirm(self) -> bool:
+        """With the arm stopped after the fish was called gone: whether any of a few new
+        frames shows it on the cups after all."""
+        cycle = self._cycle
+        hold = cycle.vision.hold
+        status = None
+        for _ in range(CONFIRM_FRAMES if hold.active else 0):
+            try:
+                status = hold.update(cycle.vision.frame())
+            except CameraError:
+                break
+            if status.held:
+                cycle.console.info(f"vision: the fish is on the cups after all ({status})")
+                return True
+        if status is not None:
+            self.last = str(status)
+            cycle.console.info(f"vision: still gone with the arm stopped ({status})")
+        return False
 
     def stop(self) -> None:
         self._cycle.vision.hold.stop()
