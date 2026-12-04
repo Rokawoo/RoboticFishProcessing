@@ -31,7 +31,7 @@ from rfp_arm.interfaces import (
     Tick,
 )
 from rfp_arm.kinematics import Chain
-from rfp_arm.poses import rot_z, tilt_from_down, tool_down, wrap, yaw_of
+from rfp_arm.poses import rot_z, rotation_angle, tilt_from_down, tool_down, wrap, yaw_of
 from rfp_arm.workcell import Workcell
 
 # Wrist arcs (rad) this close count as equal: then the one nearer the range's middle
@@ -406,6 +406,12 @@ def _turning_carry(workcell: Workcell, plan: GraspPlan, wrist) -> list[np.ndarra
     return None
 
 
+def _same_pose(a: np.ndarray, b: np.ndarray) -> bool:
+    """Within 1 mm and 0.5 deg: a straight move between them would be none."""
+    near = float(np.linalg.norm(a[:3, 3] - b[:3, 3])) < 1e-3
+    return near and rotation_angle(a, b) < math.radians(0.5)
+
+
 def _nearest_segment(point: np.ndarray, corners: list[np.ndarray]) -> int:
     """Which segment of the polyline through `corners` lies nearest to `point`."""
     best, nearest = 0, math.inf
@@ -612,9 +618,37 @@ class GraspSequence:
             reach(segments[_nearest_segment(self.arm.tcp_pose()[:3, 3], corners)])
             return self._moving()
 
+        start = self.arm.tcp_pose()
+        lifted = len(backed) + 1  # poses up to the lift; the carry's stops follow
         done = []
-        self._move(lambda: done.append(through(poses, m.carry_speed, m.tcp_accel_max,
-                                               m.blend_radius, moving)))  # fmt: skip
+
+        def rest() -> None:
+            """From where the cups are: run again after a stop (planned again, or a drop the
+            camera saw wrongly), the whole sequence went back to the lift, over the way done."""
+            here = self.arm.tcp_pose()
+            first = _nearest_segment(here[:3, 3], corners)
+            if _same_pose(poses[first], here):
+                first += 1  # stopped on a corner: no move to where it is
+            if first == len(poses):
+                done.append(True)
+                return
+            ahead = poses[first:]
+            done.append(through(ahead, m.carry_speed, m.tcp_accel_max, m.blend_radius, moving))
+            if done[-1] or _same_pose(here, start):
+                return  # done, or nothing moved yet: one at a time from the start
+            k = first  # part of the way gone and the rest not blended: one at a time from here
+            while k < len(poses):
+                reach(segments[k])
+                if segments[k] == "carry":  # by its stops, with its point-to-point fallback
+                    self._carried = k - lifted
+                    self._carry(plan.carry, plan.carry_via)
+                    k = len(poses) - 1  # then the lower
+                else:
+                    self._lin(poses[k], m.carry_speed)
+                    k += 1
+            done[-1] = True
+
+        self._move(rest)
         if done and done[-1]:
             reach("lower")
             return True
@@ -773,7 +807,7 @@ class GraspSequence:
         """Run a motion; E_MOTION is planned again once (Table CS-1), a stop is sorted out.
         A drop the camera alone reported is looked at again with the arm stopped: the fish
         still on the cups, the motion goes on from there (each motion goes on where it
-        stopped: a straight move to its target, a carry from its stop)."""
+        stopped: a straight move to its target, a carry or a blended move from its stop)."""
         while True:
             try:
                 try:

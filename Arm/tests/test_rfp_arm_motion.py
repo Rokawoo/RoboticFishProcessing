@@ -758,6 +758,26 @@ class Between:
         pass
 
 
+class BlendingArm(SimArm):
+    """Moves through poses as one motion, as MoveIt runs Pilz's blended sequences (here
+    straight from corner to corner), and keeps each list of poses it was given."""
+
+    def __init__(self, cell, once=False):
+        super().__init__(cell)
+        self.sequences = []
+        self.moves_before = []  # len(self.moves) at each call
+        self.once = once  # only the first sequence blends (MoveIt refusing the rest)
+
+    def move_through(self, poses, speed, accel, blend, tick=None) -> bool:
+        self.sequences.append([np.array(p) for p in poses])
+        self.moves_before.append(len(self.moves))
+        if len(poses) < 2 or (self.once and len(self.sequences) > 1):
+            return False
+        for pose in poses:
+            self.move_lin(pose, speed, accel, tick)
+        return True
+
+
 def test_a_drop_only_the_camera_saw_is_looked_at_again_and_the_carry_goes_on():
     rig = Rig(gripper=BlindGripper())
     rig.sequence.hold_check = hold = Between(rig.arm, there=True)
@@ -783,6 +803,43 @@ def test_a_drop_only_the_camera_saw_away_from_where_fish_lie_leaves_the_vacuum_o
     rig.sequence.hold_check = hold = Between(rig.arm, there=True, times=99)
     error = rig.fails()
     assert error.code == E_DROP and error.still_holding and hold.confirmed == 2
+
+
+def test_a_blended_move_stopped_on_the_way_goes_on_from_there_not_back_to_the_lift():
+    rig = Rig(gripper=BlindGripper())
+    rig.arm = rig.sequence.arm = BlendingArm(CELL)
+    rig.sequence.hold_check = Between(rig.arm, there=True)
+    rig.run()
+    first, rest = rig.arm.sequences
+    assert len(rest) < len(first)  # only what was ahead, the lift not again
+    assert all(np.allclose(a, b) for a, b in zip(rest, first[-len(rest) :], strict=True))
+    assert rig.gripper.events == ["vacuum on", "release"]
+    assert rig.steps[-2:] == ["release", "retreat"]
+
+
+def test_a_blended_move_that_can_t_be_blended_again_goes_on_by_the_carry_s_stops():
+    # Stopped between the carry's stops, the rest refused as one move, and the straight way to
+    # the carry pose refused too: on to the next stop, then point-to-point (as a carry one at a
+    # time goes), never back to the lift
+    import dataclasses
+
+    base = plan()
+    via = [poses.interpolate(base.lift, base.carry, share) for share in (1 / 3, 2 / 3)]
+    rig = Rig(gripper=BlindGripper())
+    rig.arm = rig.sequence.arm = arm = BlendingArm(CELL, once=True)
+    rig.sequence.hold_check = Between(arm, there=True)  # stops it at y 0.18, past via[0]
+
+    def fail(kind, target):
+        again = len(arm.sequences) > 1
+        return "no path" if again and kind == "lin" and np.allclose(target, base.carry) else None
+
+    arm.fail = fail
+    rig.sequence.run(dataclasses.replace(base, carry_via=via))
+    after = arm.moves[arm.moves_before[1] :]
+    targets = [(kind, pose[:3, 3].round(3).tolist()) for kind, pose in after]
+    expected = [("lin", via[1]), ("ptp", base.carry), ("lin", base.lower), ("lin", base.retreat)]
+    assert targets == [(kind, pose[:3, 3].round(3).tolist()) for kind, pose in expected]
+    assert rig.gripper.events == ["vacuum on", "release"] and tuple(rig.steps) == STEPS
 
 
 class StuckGripper(SimGripper):
