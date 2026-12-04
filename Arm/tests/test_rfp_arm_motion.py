@@ -781,6 +781,24 @@ def test_a_failed_move_is_planned_again_once_then_the_fish_is_put_back():
     assert rig.sequence.step == "pre-grasp" and not error.fish_put_back and not error.still_holding
 
 
+def test_a_fish_put_back_where_it_lay_goes_down_onto_what_it_lay_on():
+    # A fish lying in a box whose floor is 50 mm over the table: set down at the slot's
+    # height over the table, the cups pressed it 50 mm down into the floor
+    p = plan_grasp(CELL, fish_pose(thickness=0.15), True, 0.60, 0.10, SLOT, math.radians(90))
+
+    def fail(kind, target):  # no way to the slot, straight or point-to-point
+        return "no path" if np.allclose(target[:2, 3], SLOT) and target[2, 3] > 0.3 else None
+
+    rig = Rig()
+    rig.arm.fail = fail
+    with pytest.raises(ArmError) as error:
+        rig.sequence.run(p, table_z=0.05, watch_table=False)
+    assert rig.sequence.step == "carry" and error.value.fish_put_back
+    set_down = rig.arm.moves[-2][1][:3, 3]
+    assert np.allclose(set_down, (0.40, -0.10, 0.05 + 0.10 + 0.015))  # onto the box's floor
+    assert rig.gripper.events[-1] == "release" and not rig.sequence.holding
+
+
 def test_a_carry_planned_again_goes_on_from_the_stop_it_was_heading_for():
     # Refused straight and point-to-point, the carry is planned again: back to the first
     # stop, the tool would turn the short way, which the stops keep the wrist from
@@ -1149,6 +1167,27 @@ def test_a_steep_grasp_draws_the_fish_back_along_the_approach_before_the_lift():
     moved = [pose for _, pose in rig.arm.moves]
     at = max(i for i, pose in enumerate(moved) if np.allclose(pose, p.back_out))  # not pre-grasp
     assert np.allclose(moved[at - 1], p.approach_end) and np.allclose(moved[at + 1], p.lift)
+
+
+def test_the_back_out_is_checked_with_the_fish_on_the_cups():
+    # The fish is held from the back-out on: a keep-out box only its lower end reaches there
+    # (the lift is higher) was passed by the plan and refused by the arm with the fish held
+    def cell(*boxes):
+        def change(d):
+            d["grasp"].update(max_approach_tilt_deg=40.0)
+            d["zones"]["exclusion"] = [*(d["zones"].get("exclusion") or []), *boxes]
+
+        return make_workcell(change)
+
+    fish = sloping_fish(25.0)
+    p = plan_grasp(cell(), fish, True, 0.60, 0.10, SLOT, math.radians(90))
+    x = p.back_out[:3, 0]
+    ends = (p.back_out[:3, 3] + x * (p.middle_x + side * 0.30) for side in (1, -1))
+    end = [float(v) for v in min(ends, key=lambda e: e[2])]
+    box = {"name": "bin", "x": [end[0] - 0.02, end[0] + 0.02], "y": [end[1] - 0.02, end[1] + 0.02],
+           "z": [CELL.table_z, end[2] + 0.02]}  # fmt: skip
+    with pytest.raises(ArmError, match="back out pose: fish end would enter .* 'bin'"):
+        plan_grasp(cell(box), fish, True, 0.60, 0.10, SLOT, math.radians(90))
 
 
 def lowest(rig) -> float:

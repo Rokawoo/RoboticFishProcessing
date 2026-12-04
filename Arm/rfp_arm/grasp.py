@@ -288,8 +288,8 @@ def plan_grasp(
         plan.back_out = plan.pregrasp.copy()
         end = plan.back_out[:3, 3]
     plan.lift = tool_down((end[0], end[1], max(lift_z, end[2] + g.lift_margin)), grasp_yaw)
-    for name, pose in plan.poses().items():
-        held = fish_length if name in ("lift", "carry", "lower") else 0.0
+    for name, pose in plan.poses().items():  # with the fish on the cups from the back-out on
+        held = fish_length if name in ("back out", "lift", "carry", "lower") else 0.0
         if problem := workcell.pose_problem(pose, held, True, plan.middle_x):
             raise ArmError(E_MOTION, f"{name} pose: {problem}")
     if wrist and plan.wrist is not None:
@@ -519,6 +519,9 @@ class GraspSequence:
         self._controller = controller
         self._not_holding_since: float | None = None
         self._release_z = math.inf  # TCP height at which a held fish rests on the table
+        # the same, set down where it lay: on what it lay on (a box's floor over the table:
+        # at _release_z the cups pressed it down into that)
+        self._put_back_z = math.inf
         self._picked_at: np.ndarray | None = None  # x, y where the cups took the fish
         self.cup_rims = None if cup_rims is None else np.asarray(cup_rims, float).reshape(-1, 3)
         self._table_below = table_below
@@ -538,7 +541,8 @@ class GraspSequence:
         table = self.workcell.table_z if table_z is None else max(self.workcell.table_z, table_z)
         self._floor = table + self.workcell.table_clearance
         vacuum = not plan.dry_run
-        self._release_z = plan.lower[2, 3]
+        self._release_z = plan.lower[2, 3]  # over table.z (plan_grasp's release height)
+        self._put_back_z = self._release_z + table - self.workcell.table_z
         self._picked_at = plan.surface[:2, 3].copy()
         self._carried = 0
         self._begin("pre-grasp")
@@ -856,8 +860,10 @@ class GraspSequence:
             )
             if not (where_it_lay or cell.in_pick_area(xy) or cell.placement_zone.contains(xy)):
                 return False
+            # where fish are picked, on what it was picked from; elsewhere on the table
+            over_pick = where_it_lay or cell.in_pick_area(xy)
             down = here.copy()
-            down[2, 3] = min(here[2, 3], self._release_z)
+            down[2, 3] = min(here[2, 3], self._put_back_z if over_pick else self._release_z)
             self._lin(down, cell.motion.carry_speed)
             self._release()
             self.retreat_up()

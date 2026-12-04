@@ -934,6 +934,8 @@ class PickPlaceCycle:
         path = [start, *(np.asarray(point, float)[:2] for point in way or ()), end]
         reach = fish.total_length / 2 + s.carry_corridor_m  # the held fish swings this far
         top = cell.table_z
+        if fish.raised and fish.table_z is not None:  # over what it lay on (a box's floor):
+            top = max(top, fish.table_z)  # from the table's height its ends dragged on that
         others = []
         if fish_list is not None:
             for other in fish_list.fish:

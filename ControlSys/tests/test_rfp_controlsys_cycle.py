@@ -426,6 +426,17 @@ def test_a_detour_to_turn_the_fish_is_carried_over_what_lies_on_it():
     assert straight == pytest.approx(CELL.table_z) and detour == pytest.approx(0.20)
 
 
+def test_a_fish_off_the_table_is_carried_over_what_it_lay_on():
+    # In a box whose floor is 50 mm up: carried from the table's height, its drooping ends
+    # dragged across the floor it was lifted from
+    rig = Rig()
+    boxed = fish(1, 0.40, -0.10)
+    boxed.raised, boxed.table_z = True, CELL.table_z + 0.05
+    assert rig.cycle._clear_height(boxed, CELL.slots[0], None) == pytest.approx(boxed.table_z)
+    boxed.raised = False  # on the table (what was measured beside it isn't in the way)
+    assert rig.cycle._clear_height(boxed, CELL.slots[0], None) == pytest.approx(CELL.table_z)
+
+
 def test_a_plan_refused_for_where_a_fish_lies_skips_it_without_pausing(monkeypatch):
     from rfp_arm.interfaces import E_MOTION
     from rfp_controlsys import cycle as cycle_module

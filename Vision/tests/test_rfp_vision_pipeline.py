@@ -805,6 +805,17 @@ def test_a_fish_in_a_box_is_outlined_by_depth_and_measured_from_the_box_s_floor(
         VisionSettings(depth_outline="sometimes")
 
 
+def test_a_raised_fish_with_no_depth_on_its_body_is_refused_not_a_crash(monkeypatch):
+    # its height came from the 90th percentile of no points at all: an IndexError that
+    # ended the run, where a fish on the table is refused as invalid_depth
+    frame, detections, _ = boxed_fish()
+    finder = locator(check_size=False)
+    monkeypatch.setattr(finder, "_surface_points", lambda *a: np.zeros((0, 3)))
+    monkeypatch.setattr(finder, "_surface_from_depth", lambda *a: None)
+    fish = finder.locate(frame, detections, HIGH).fish[0]
+    assert fish.raised and not fish.vision_ok and "invalid_depth" in fish.failures
+
+
 def test_a_fish_propped_on_a_block_is_told_from_the_block():
     # Nothing about boxes: the fish lies with its tail on the table and its head propped up on
     # a block, and the model's outline takes in the block

@@ -295,7 +295,12 @@ class FishLocator:
             points = self._surface_points(frame, polygon, t_base_camera)
             top = self._surface_from_depth(frame, centroid_px, t_base_camera)
             if fish.raised:  # under its top by its body's thickness, whatever it lies on
-                at = top[2] if top is not None else float(np.percentile(points[:, 2], 90))
+                if top is not None:
+                    at = top[2]
+                elif len(points):
+                    at = float(np.percentile(points[:, 2], 90))
+                else:  # no depth on it here (refused below): the body's own, not a crash
+                    at = body.beside_z + body.thickness
                 table_z = fish.table_z = at - body.thickness
             if top is not None:
                 fish.thickness = float(top[2] - table_z)
