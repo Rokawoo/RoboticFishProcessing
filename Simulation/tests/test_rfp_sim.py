@@ -22,7 +22,7 @@ from arm_helpers import (  # the tests' own layout
     use_test_camera,
 )
 from rfp_arm.interfaces import ArmError, GripperState, MotionAborted
-from rfp_arm.poses import rotation_angle, tool_down, yaw_of
+from rfp_arm.poses import invert, rotation_angle, tool_down, yaw_of
 from rfp_sim.assets import load_fish, read_3mf, stand_in_fish
 from rfp_sim.devices import VirtualArm, VirtualGripper
 from rfp_sim.render import TruthDetector, VirtualCamera
@@ -138,6 +138,29 @@ def test_cups_feel_the_fish_and_the_vacuum_holds_it_only_when_they_touch():
     world.set_vacuum(False)
     assert world.holding is None and fish.pose[2, 3] == CELL.table_z  # lies down again
     assert np.allclose(fish.pose[:3, 2], (0, 0, 1))
+
+
+def test_lifted_the_bellows_spring_back_and_the_fish_hangs_farther_from_the_cups():
+    """As on the real gripper: the camera's hold reference is taken pressed on, and a held fish
+    then hangs the bellows' compression farther from the lens."""
+    for spring_back in (True, False):
+        world = world_with_fish(cups_spring_back=spring_back)
+        fish = world.fish[0]
+        world.set_vacuum(True)
+        press_onto(world, fish, 0.002)
+        press_onto(world, fish, 0.022)  # pressed 20 mm farther in
+        pressed = invert(world.tcp()) @ fish.pose
+        # the cups' own compression: the side cups meet the round body lower than its top
+        squeezed = [-gap for gap, f in world.cup_gaps() if f is fish and gap is not None]
+        bellows = min(float(np.median([s for s in squeezed if s > 0])), world.settings.cup_stroke)
+        assert 0.01 < bellows <= 0.022
+        press_onto(world, fish, 0.022 - bellows / 2)  # halfway back up the bellows
+        assert (fish.pose[2, 3] == CELL.table_z) == spring_back  # they extend, the fish stays
+        press_onto(world, fish, -0.10)
+        hanging = invert(world.tcp()) @ fish.pose
+        assert world.holding is fish and fish.pose[2, 3] > CELL.table_z + 0.05
+        farther = bellows if spring_back else 0.0
+        assert hanging[2, 3] - pressed[2, 3] == pytest.approx(farther, abs=0.002)
 
 
 def test_a_fish_can_be_dropped_on_purpose_to_test_drop_detection():

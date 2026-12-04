@@ -116,7 +116,7 @@ class World:
         if held is not None:
             follows = tcp @ held.held
             if follows[2, 3] < self.workcell.table_z - 1e-9:  # pressed on: the table holds it up
-                held.held = invert(tcp) @ held.pose
+                held.held = self._hanging(tcp, held)
             else:  # lifting or moving: it comes along
                 held.pose = follows
             if self._should_drop(tcp):
@@ -166,6 +166,18 @@ class World:
                 force += 20 * s.cup_stiffness * max(0.0, pressed - s.cup_stroke)
         return force
 
+    def _hanging(self, tcp: np.ndarray, fish: Fish) -> np.ndarray:
+        """T_tcp_fish of a fish the cups press onto the table, as it will hang once lifted:
+        the bellows spring back by what they are pressed in (cups_spring_back), so it hangs
+        that much farther along the tool than now (the camera's hold check sees it so)."""
+        relative = invert(tcp) @ fish.pose
+        if self.settings.cups_spring_back:
+            pressed = [-gap for gap, f in self.cup_gaps() if f is fish and gap is not None]
+            pressed = [p for p in pressed if p > 0]
+            if pressed:
+                relative[2, 3] += min(float(np.median(pressed)), self.settings.cup_stroke)
+        return relative
+
     @property
     def holding(self) -> Fish | None:
         return next((f for f in self.fish if f.held is not None), None)
@@ -187,7 +199,7 @@ class World:
         for fish in self.fish:
             if touching.get(id(fish), 0) >= self.settings.seal_cups:
                 tcp = self.tcp()
-                fish.held = invert(tcp) @ fish.pose
+                fish.held = self._hanging(tcp, fish)  # sealed already pressed in, perhaps
                 self._grabbed_at = tcp[:3, 3].copy()
                 self.take_away_placed()
                 return fish

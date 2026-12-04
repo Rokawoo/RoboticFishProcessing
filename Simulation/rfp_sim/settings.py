@@ -43,6 +43,9 @@ class SimSettings:
     cup_stiffness: float = 500.0  # N/m per cup
     seal_cups: int = 5  # cups that must touch for the vacuum to hold the fish
     seal_gap: float = 0.002  # m: a cup face this close to the fish touches it
+    # Lifted, the bellows spring back: a held fish hangs as far farther from the cups as they
+    # were pressed in (up to cup_stroke), as on the real gripper. False: it stays as pressed
+    cups_spring_back: bool = True
     drop: str = ""  # "lift" or "carry": lose the first fish then, to test drop detection
 
     # The camera: its image size and lens are vision's (VisionSettings width, height,
