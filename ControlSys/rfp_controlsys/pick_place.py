@@ -176,6 +176,7 @@ def build_vision(
 
 
 ROBOT_SH = REPO / "robot.sh"
+ROS_SETUP = Path("/opt/ros/humble/setup.bash")  # what robot.sh sources first
 VIA_ROBOT_SH = "RFP_VIA_ROBOT_SH"  # set before going through robot.sh: once only
 
 
@@ -192,7 +193,7 @@ def through_robot_sh(mode: str | None = None) -> None:
         os.name != "posix"
         or os.environ.get(VIA_ROBOT_SH)
         or not ROBOT_SH.is_file()
-        or not Path("/opt/ros/humble/setup.bash").is_file()
+        or not ROS_SETUP.is_file()
         or importlib.util.find_spec("fairino_msgs") is not None
         or driver_workspace() is None
     ):
@@ -206,10 +207,11 @@ def through_robot_sh(mode: str | None = None) -> None:
 
 def driver_workspace(home: Path | None = None) -> Path | None:
     """The workspace with FAIRINO's driver built that robot.sh sources (its driver_workspace:
-    $RFP_WS, ~/rfp_ws, any folder in the home), or None."""
+    $RFP_WS, ~/rfp_ws, any folder in the home but hidden ones, as its glob), or None."""
     home = home or Path.home()
     candidates = [os.environ.get("RFP_WS"), home / "rfp_ws"]
-    candidates += sorted(p for p in home.iterdir() if p.is_dir()) if home.is_dir() else []
+    if home.is_dir():
+        candidates += sorted(p for p in home.iterdir() if p.is_dir() and p.name[0] != ".")
     for candidate in filter(None, candidates):
         install = Path(candidate) / "install"
         built = (install / "fairino_hardware").is_dir() or (

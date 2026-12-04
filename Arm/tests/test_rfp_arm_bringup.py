@@ -321,20 +321,23 @@ def test_setup_starts_the_driver_to_read_where_the_arm_points(monkeypatch):
     assert closed == ["link", "launch"]
 
 
+@pytest.mark.skipif(os.name != "posix", reason="robot.sh is the robot PC's (Linux)")
 def test_a_mode_started_without_fairino_s_workspace_runs_again_through_robot_sh(
     tmp_path, monkeypatch
 ):
     # python3 main.py --mode check with only /opt/ros sourced: the launch found FAIRINO's
-    # packages through robot.sh, but this process couldn't import fairino_msgs
+    # packages through robot.sh, but this process couldn't import fairino_msgs. (os.name
+    # isn't faked: on Windows that made every Path a PosixPath and stopped pytest itself.)
     import importlib.util
 
     from rfp_controlsys import pick_place
 
     ran = []
     monkeypatch.setattr(pick_place.os, "execv", lambda path, argv: ran.append(argv))
-    monkeypatch.setattr(pick_place.os, "name", "posix")
     monkeypatch.setattr(pick_place.sys, "argv", ["main.py", "--cycles", "1"])
-    monkeypatch.delenv(pick_place.VIA_ROBOT_SH, raising=False)
+    # empty, not deleted: through_robot_sh sets it itself, and delenv of an unset variable
+    # records nothing to restore, so it outlived the test
+    monkeypatch.setenv(pick_place.VIA_ROBOT_SH, "")
     monkeypatch.delenv("RFP_WS", raising=False)
     find_spec = importlib.util.find_spec
     sourced = [False]
@@ -346,11 +349,17 @@ def test_a_mode_started_without_fairino_s_workspace_runs_again_through_robot_sh(
         ),
     )
     monkeypatch.setattr(pick_place.Path, "home", lambda: tmp_path)
-    ros = Path("/opt/ros/humble/setup.bash")
-    if not ros.is_file():
-        pytest.skip("no ROS 2 Humble here: nothing to source, it never goes through robot.sh")
+    ros = tmp_path / "ros_setup.bash"  # /opt/ros/humble/setup.bash
+    monkeypatch.setattr(pick_place, "ROS_SETUP", ros)
+    pick_place.through_robot_sh("check")
+    assert ran == []  # no ROS 2 here: robot.sh would only refuse
+    ros.write_text("", encoding="utf-8")
     pick_place.through_robot_sh("check")
     assert ran == []  # no workspace with FAIRINO's driver: robot.sh would only refuse
+    hidden = tmp_path / ".cache" / "install"  # robot.sh's "$HOME"/*/ skips hidden folders
+    (hidden / "share" / "fairino_hardware").mkdir(parents=True)
+    (hidden / "setup.bash").write_text("", encoding="utf-8")
+    assert pick_place.driver_workspace(tmp_path) is None
     (tmp_path / "fr_ws" / "install" / "share" / "fairino_hardware").mkdir(parents=True)
     (tmp_path / "fr_ws" / "install" / "setup.bash").write_text("", encoding="utf-8")
     assert pick_place.driver_workspace(tmp_path) == tmp_path / "fr_ws"
@@ -358,7 +367,7 @@ def test_a_mode_started_without_fairino_s_workspace_runs_again_through_robot_sh(
     assert ran == [["bash", str(REPO / "robot.sh"), "--cycles", "1", "--mode", "check"]]
     pick_place.through_robot_sh("check")  # once only: robot.sh's run doesn't go round again
     assert len(ran) == 1
-    monkeypatch.delenv(pick_place.VIA_ROBOT_SH)
+    monkeypatch.setenv(pick_place.VIA_ROBOT_SH, "")
     sourced[0] = True
     pick_place.through_robot_sh(None)  # ./robot.sh, or sourced by hand: runs here
     assert len(ran) == 1
