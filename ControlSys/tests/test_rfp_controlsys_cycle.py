@@ -1025,6 +1025,18 @@ def test_an_unexpected_error_still_says_the_fish_may_be_on_the_gripper(monkeypat
     assert "stopped by an error" in out and "vacuum is still on" in out
 
 
+def test_with_several_realsense_cameras_the_run_takes_the_d405(monkeypatch):
+    # The panel's device: null is "the D405"; beside a D455 it isn't asked for
+    cameras = [("111", "Intel RealSense D455"), ("222", "Intel RealSense D405")]
+    monkeypatch.setattr(pick_place, "list_realsense", lambda: cameras)
+    monkeypatch.setattr(pick_place, "ask_choice", None)  # no popups: the first found before
+    assert pick_place.pick_device() == "222"
+    asked = []
+    monkeypatch.setattr(pick_place, "list_realsense", lambda: [cameras[0], ("333", "Other")])
+    monkeypatch.setattr(pick_place, "ask_choice", lambda *a: asked.append(a) or 1)
+    assert pick_place.pick_device() == "333" and asked  # no D405 among them: asked
+
+
 def test_the_run_says_how_fast_the_cell_worked():
     assert pick_place.pace(12, 300.0) == "5 min 00 s: 25 s a fish, 144 an hour"
     assert pick_place.pace(0, 65.0) == "1 min 05 s"  # nothing placed: the time alone

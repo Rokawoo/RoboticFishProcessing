@@ -193,6 +193,14 @@ def list_realsense() -> list[tuple[str, str]]:
     ]
 
 
+def arm_camera(cameras: list[tuple[str, str]]) -> str | None:
+    """Of the connected RealSense cameras (list_realsense), the serial number of the arm's,
+    the D405 (HW-20), if exactly one is; None otherwise. Beside another RealSense (a D455)
+    the first found may be either."""
+    d405 = [serial for serial, name in cameras if "D405" in name.upper()]
+    return d405[0] if len(d405) == 1 else None
+
+
 def open_camera(
     device: str | None,
     hfov_deg: float = VisionSettings.hfov_deg,
@@ -201,7 +209,7 @@ def open_camera(
 ) -> Camera:
     """
     Open a video input device:
-        None or "realsense"     the first RealSense camera
+        None or "realsense"     the D405 (arm_camera), else the first RealSense camera
         a serial number         that RealSense camera (see list_realsense)
         "0", "1", ...           an OpenCV camera index (color only)
         a .bag or .db3 file     a RealSense recording, replayed in a loop
@@ -209,7 +217,7 @@ def open_camera(
     `hfov_deg` is the horizontal field of view assumed for sources without intrinsics.
     """
     if device is None or device.lower() == "realsense":
-        return RealSenseCamera(size=size, fps=fps)
+        return RealSenseCamera(serial=arm_camera(list_realsense()), size=size, fps=fps)
     if device.isdigit() and len(device) <= 2:
         return OpenCVCamera(int(device), hfov_deg, size)
     path = Path(device)

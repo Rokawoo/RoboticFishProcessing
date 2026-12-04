@@ -718,6 +718,26 @@ def test_settings_from_a_file_reject_unknown_names(tmp_path):
         load_settings(tmp_path / "missing.yaml")
 
 
+def test_beside_another_realsense_the_arm_s_d405_is_opened(monkeypatch):
+    # A D455 plugged in too: "the first found" may be either, and the arm's camera must be
+    # the one on the arm
+    import rfp_vision.camera as camera_module
+
+    cameras = [("111", "Intel RealSense D455"), ("222", "Intel RealSense D405")]
+    assert camera_module.arm_camera(cameras) == "222"
+    assert camera_module.arm_camera(cameras[:1]) is None  # no D405: the first found
+    assert camera_module.arm_camera([*cameras, ("333", "Intel RealSense D405")]) is None
+    opened = []
+    monkeypatch.setattr(camera_module, "list_realsense", lambda: cameras)
+    monkeypatch.setattr(
+        camera_module, "RealSenseCamera", lambda serial=None, **_: opened.append(serial)
+    )
+    camera_module.open_camera(None)
+    camera_module.open_camera("RealSense")
+    camera_module.open_camera("111")  # asked for by serial number: that one
+    assert opened == ["222", "222", "111"]
+
+
 def test_video_files_play_in_a_loop_as_a_color_camera(tmp_path):
     video = tmp_path / "clip.avi"
     writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), 200, (160, 120))

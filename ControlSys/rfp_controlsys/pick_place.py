@@ -60,7 +60,7 @@ from rfp_arm.gripper import NoGripper, SimGripper, make_gripper
 from rfp_arm.interfaces import ArmError, GripperState
 from rfp_arm.workcell import DEFAULT_FILE as WORKCELL_FILE
 from rfp_arm.workcell import Workcell, WorkcellError, describe, load_workcell
-from rfp_vision.camera import CameraError, list_realsense, open_camera
+from rfp_vision.camera import CameraError, arm_camera, list_realsense, open_camera
 from rfp_vision.detector import MODELS_DIR, FishDetector, find_weights, list_runs
 from rfp_vision.fish_list import FishLocator
 from rfp_vision.overlay import draw_axes, draw_fish_list
@@ -129,7 +129,11 @@ def pick_device() -> str:
             "❌ No RealSense camera found. Plug in the D405, or pass --device "
             "(camera index, serial number, or a recording)"
         )
-    if len(cameras) == 1 or ask_choice is None:
+    if len(cameras) == 1:
+        return cameras[0][0]
+    if (serial := arm_camera(cameras)) is not None:  # beside another RealSense: the arm's
+        return serial
+    if ask_choice is None:
         return cameras[0][0]
     labels = [f"{name}  {serial}" for serial, name in cameras]
     choice = ask_choice("Pick and place", "Camera:", labels)
