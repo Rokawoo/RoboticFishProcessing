@@ -124,22 +124,22 @@ Everything is in the **arm's base frame**, the controller's too: origin in the m
 
 ### What to set
 
-The cell as shipped, from above, before `cell_yaw_deg` turns all of it about the arm (−75: 75° clockwise): `o` the slot (placed heads point `v`, `heading_deg: -90`), `O` the observation pose. From 0.65 m the camera sees about 1.2 × 0.7 m (`vision.hfov_deg` 87). Each fish is then looked at from straight above it, just high enough to see all of it and a quarter more (about 0.5 m for a 0.6 m fish, at most `close_height`): the grasp goes by that look's depth, which is better the closer the camera is.
+The cell as shipped, from above, before `cell_yaw_deg` turns all of it about the arm (−29.2: 29.2° clockwise, which puts the pick area's middle behind the arm to its right and the slot behind it): `o` the slot (placed heads point `v`, `heading_deg: -90`), `O` the observation pose. From 0.65 m the camera sees about 1.2 × 0.7 m (`vision.hfov_deg` 87). Each fish is then looked at from straight above it, just high enough to see all of it and a quarter more (about 0.5 m for a 0.6 m fish, at most `close_height`): the grasp goes by that look's depth, which is better the closer the camera is.
 
 ```
  y (m)
   0.90   ====================== operator side (keep out) =====================
   0.60   =====================================================================
-  0.00   ----------------------------- [arm] --------------------------> +x
- -0.11   +-----------------+
-         | placement zone  |
- -0.18   | (blue)  o slot 1|  +--------------------------------+
-         |         v       |  | pick area (green):             |
-         |                 |  | fish are expected here         |
-         |                 |  |               O                |
- -0.50   +-----------------+  |                                |
- -0.57                        +--------------------------------+
-       -0.69            -0.40 -0.37                          0.16   x (m)
+  0.01   +---------------+
+  0.00   |---------------|------------- [arm] --------------------------> +x
+         | placement zone|
+ -0.18   | (blue)        |  +-----------------------------------+
+ -0.205  |     o slot 1  |  | pick area (green):                |
+         |     v         |  | fish are expected here            |
+         |               |  |                O                  |
+ -0.50   +---------------+  |                                   |
+ -0.555                     +-----------------------------------+
+       -0.69         -0.415 -0.285                            0.185   x (m)
 ```
 
 | Setting | What it is | Rules |
