@@ -116,7 +116,7 @@ The arm picks every fish in the pick area and places it in a slot, the slots in 
 python main.py --mode setup
 ```
 
-The arm over the table, with the pick area (green), the placement zone and its slots (blue), keep-out zones (red), the camera's views (yellow) and the arm's reach. Drag a corner to size a zone, a blue ball to move a slot, a red ball to move a keep-out zone; the turn buttons move the cell 90° about the arm. **Face the arm** turns the whole cell about the arm so the pick area's middle lies where the real arm points: on the robot PC, start `./robot.sh ros` in another terminal, jog the cups over the middle of the real pick area, click it (it reads the joints; nothing moves). The turn is `cell_yaw_deg` in workcell.yaml. Everything is checked as you go: red can't work, yellow may not. **Save** writes only the layout's lines (with a `.bak` copy) and makes a verified cell unverified. Every mode prints the same checks when it starts.
+The arm over the table, with the pick area (green), the placement zone and its slots (blue), keep-out zones (red), the camera's views (yellow) and the arm's reach. Drag a corner to size a zone, a blue ball to move a slot, a red ball to move a keep-out zone; the turn buttons move the cell 90° about the arm. **Face the arm** turns the whole cell about the arm so the pick area's middle lies where the real arm points: on the robot PC, jog the cups over the middle of the real pick area and click it (it reads the joints; nothing moves). If MoveIt and the driver aren't running, the first click starts them (closing the editor stops them): click again once they are up. The turn is `cell_yaw_deg` in workcell.yaml. Everything is checked as you go: red can't work, yellow may not. **Save** writes only the layout's lines (with a `.bak` copy) and makes a verified cell unverified. Every mode prints the same checks when it starts.
 
 ### Which way is which
 
@@ -183,7 +183,7 @@ Every planned move is checked before it runs: no point of the arm faster than `t
 
 It installs ROS 2, MoveIt 2, ros2_control and librealsense, and builds FAIRINO's driver for your firmware (3.7.2 and newer) in `~/rfp_ws`. Run it again after a firmware update. Then flash the valve board ([Arm/firmware/valve_control](Arm/firmware/valve_control)), set its port in the panel, and measure and verify the [workcell](#set-up-the-workcell).
 
-**Each session**, one command: `./robot.sh --mode <mode>`. It sources ROS, your `~/.bashrc` setups and the driver's workspace, starts MoveIt with the real driver and FAIRINO's command server if they aren't running (and stops them at the end), and refuses a MoveIt left running on mock hardware or a driver built for other firmware. `./robot.sh ros` (`rviz:=true`) starts only MoveIt and the driver.
+**Each session**, one command: `./robot.sh --mode <mode>` (`python3 main.py --mode <mode>` runs itself again through robot.sh when FAIRINO's workspace isn't sourced). It sources ROS, your `~/.bashrc` setups and the driver's workspace, starts MoveIt with the real driver and FAIRINO's command server if they aren't running (and stops them at the end), and refuses a MoveIt left running on mock hardware or a driver built for other firmware. `./robot.sh ros` (`rviz:=true`) starts only MoveIt and the driver.
 
 **Bring-up**, each step once the one before works:
 

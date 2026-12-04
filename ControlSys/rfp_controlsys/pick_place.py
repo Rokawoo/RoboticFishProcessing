@@ -175,6 +175,51 @@ def build_vision(
     return VisionSystem(camera, detector, locator, settings)
 
 
+ROBOT_SH = REPO / "robot.sh"
+VIA_ROBOT_SH = "RFP_VIA_ROBOT_SH"  # set before going through robot.sh: once only
+
+
+def through_robot_sh(mode: str | None = None) -> None:
+    """On Linux, a mode that reads or moves the arm started without FAIRINO's workspace
+    sourced (python3 main.py, not ./robot.sh) runs again through robot.sh, which sources ROS 2,
+    ~/.bashrc's setups, the workspace and .venv: its own process and the launch it starts both
+    need FAIRINO's packages. `mode`: added to the command line when it was picked in a popup.
+    Returns where nothing needs doing (sourced already, Windows, no ROS 2 here: setup's editor
+    runs all the same, without reading the arm)."""
+    import importlib.util
+
+    if (
+        os.name != "posix"
+        or os.environ.get(VIA_ROBOT_SH)
+        or not ROBOT_SH.is_file()
+        or not Path("/opt/ros/humble/setup.bash").is_file()
+        or importlib.util.find_spec("fairino_msgs") is not None
+        or driver_workspace() is None
+    ):
+        return
+    print("FAIRINO's packages aren't sourced here: running again through ./robot.sh")
+    sys.stdout.flush()
+    os.environ[VIA_ROBOT_SH] = "1"
+    extra = ["--mode", mode] if mode else []
+    os.execv("/bin/bash", ["bash", str(ROBOT_SH), *sys.argv[1:], *extra])
+
+
+def driver_workspace(home: Path | None = None) -> Path | None:
+    """The workspace with FAIRINO's driver built that robot.sh sources (its driver_workspace:
+    $RFP_WS, ~/rfp_ws, any folder in the home), or None."""
+    home = home or Path.home()
+    candidates = [os.environ.get("RFP_WS"), home / "rfp_ws"]
+    candidates += sorted(p for p in home.iterdir() if p.is_dir()) if home.is_dir() else []
+    for candidate in filter(None, candidates):
+        install = Path(candidate) / "install"
+        built = (install / "fairino_hardware").is_dir() or (
+            install / "share" / "fairino_hardware"
+        ).is_dir()
+        if (install / "setup.bash").is_file() and built:
+            return Path(candidate)
+    return None
+
+
 def ros_link():
     try:
         from rfp_arm.ros_link import RosLink
@@ -249,20 +294,23 @@ def wait_for_launch(link, bringup: Bringup, timeout: float = LAUNCH_WAIT) -> Non
     deadline = time.monotonic() + timeout
     while link.node.count_publishers("joint_states") == 0 or not bringup.running():
         if not bringup.running() or time.monotonic() > deadline:
-            log = bringup.log_text()
-            why = bringup.first_error() or "no [ERROR] line"
-            hint = ""
-            if "not found" in log and "package" in log:
-                hint = MISSING_PACKAGE
-            elif "ros2_control_node" in log and ("died" in log or "stopped" in log):
-                hint = DRIVER_STOPPED
             state = "stopped" if not bringup.running() else f"no joints after {timeout:.0f} s"
-            sys.exit(
-                f"❌ MoveIt and the FR5's driver: {state}. {why}\n"
-                + (f"   {hint}\n" if hint else "")
-                + f"   The launch's log: {bringup.log_file}"
-            )
+            sys.exit(f"❌ MoveIt and the FR5's driver: {state}. {launch_problem(bringup)}")
         time.sleep(0.5)
+
+
+def launch_problem(bringup: Bringup) -> str:
+    """Why a launch failed, from its log: its first error, a hint, where the log is."""
+    log = bringup.log_text()
+    why = bringup.first_error() or bringup.last_line() or "no [ERROR] line"
+    hint = ""
+    if "not found" in log and "package" in log:
+        hint = MISSING_PACKAGE
+    elif "ros2_control_node" in log and ("died" in log or "stopped" in log):
+        hint = DRIVER_STOPPED
+    return (
+        f"{why}\n" + (f"   {hint}\n" if hint else "") + f"   The launch's log: {bringup.log_file}"
+    )
 
 
 def moveit_arm(link, workcell: Workcell, console: Console, io=None, timeout: float = 15.0):
@@ -784,9 +832,11 @@ def main() -> None:
     if (args.mode or run["mode"]) not in (None, *MODES):
         parser.error(f"control panel: unknown mode '{run['mode']}'")
     mode = args.mode or run["mode"] or pick_mode()
+    if mode in (*ROS_MODES, "setup"):
+        through_robot_sh(mode if args.mode is None else None)
     model = args.model or (Path(run["model"]) if run["model"] else None)
     if mode == "setup":
-        setup(args)
+        setup(args, run["bringup"])
         return
     if mode == "sim3d":
         sim3d(args, run, model, cycles)
@@ -894,7 +944,7 @@ def main() -> None:
             bringup.stop()
 
 
-def setup(args) -> None:
+def setup(args, bringup_allowed: bool = True) -> None:
     """The layout editor (Simulation/rfp_sim/layout_editor.py). Nothing moves."""
     try:
         from rfp_sim.layout_editor import edit_layout
@@ -908,7 +958,7 @@ def setup(args) -> None:
     print("Drag the boxes' handles and the balls; the buttons turn the layout (a quarter turn,")
     print("or to face where the real arm points), add or remove slots, and save. Close the")
     print("window when done.")
-    read, close = arm_joints_reader()
+    read, close = arm_joints_reader(bringup_allowed)
     try:
         edit_layout(workcell_file, args.panel, arm_joints=read)
     except (WorkcellError, FileNotFoundError, ValueError, KeyError) as e:
@@ -917,28 +967,59 @@ def setup(args) -> None:
         close()
 
 
-def arm_joints_reader():
-    """(A function giving the real arm's joints now, rad in the FR5's order, from
-    /joint_states, or None; one closing it). Without ROS: (None, a no-op). Reads only; the
-    link to ROS is made at the first read."""
+def arm_joints_reader(bringup_allowed: bool = True):
+    """(read, close): read() gives the real arm's joints now (rad, the FR5's order) from
+    /joint_states, or a sentence saying why it can't. Nothing publishing them, the first read
+    starts MoveIt and the FR5's driver (as a mode does, unless run.bringup is off) and says
+    to click again once it is up; close() stops what it started. Reads only: nothing moves."""
     import importlib.util
 
     if importlib.util.find_spec("rclpy") is None:
-        return None, lambda: None
+
+        def no_ros() -> str:
+            return (
+                "can't read the arm: ROS 2 isn't sourced here (on the robot PC: "
+                "./robot.sh --mode setup)"
+            )
+
+        return no_ros, lambda: None
     from rfp_arm.kinematics import FR5
     from rfp_arm.ros_link import RosLink
 
     state = {}
 
-    def read() -> list[float] | None:
-        if "read" not in state:
+    def read() -> list[float] | str:
+        if "link" not in state:
             state["link"] = RosLink("rfp_setup")
             state["read"] = state["link"].joint_reader(FR5.joint_names)
-        return state["read"]()
+            try:  # None: the joints are published already (or bringup is off)
+                state["bringup"] = bring_up(state["link"], "check", bringup_allowed)
+            except SystemExit as e:
+                state["bringup"] = None
+                return f"can't read the arm: {e}"
+            if state["bringup"] is not None:
+                return (
+                    "starting MoveIt and the FR5's driver (nothing moves): point the arm at "
+                    "the pick area's middle and click again in about 20 s"
+                )
+        link, launch = state["link"], state["bringup"]
+        if launch is not None and not launch.running():
+            return "can't read the arm: MoveIt and the driver stopped: " + " ".join(
+                launch_problem(launch).split()
+            )
+        if link.node.count_publishers("joint_states") == 0:
+            if launch is not None:
+                return "the driver is still starting: click again in a few seconds"
+            return "can't read the arm: nothing publishes its joints (start ./robot.sh ros)"
+        joints = state["read"]()
+        return joints if joints is not None else "can't read the arm: no joints came in 2 s"
 
     def close() -> None:
         if "link" in state:
             state["link"].close()
+        if state.get("bringup") is not None:
+            print("Stopping MoveIt and the FR5's driver")
+            state["bringup"].stop()
 
     return read, close
 

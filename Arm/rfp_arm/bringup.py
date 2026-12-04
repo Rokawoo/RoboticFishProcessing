@@ -1,8 +1,9 @@
 """
 MoveIt and FAIRINO's driver for one run (Arm/ros/fr5_bringup.launch.py), started as a child
-process when a mode needs them and they aren't running, and stopped when the run ends. It
-runs `ros2 launch` in this program's environment: ./robot.sh sources ROS 2, the workspace
-and the Python environment first. No ROS imports.
+process when a mode needs them and they aren't running, and stopped when the run ends. On
+Linux it goes through `./robot.sh ros`, which sources ROS 2 and the workspace with FAIRINO's
+packages itself, so a run started without robot.sh (python3 main.py) finds them too; elsewhere
+`ros2 launch` in this program's environment. No ROS imports.
 """
 
 import os
@@ -13,6 +14,7 @@ import time
 from pathlib import Path
 
 LAUNCH_FILE = Path(__file__).resolve().parents[1] / "ros" / "fr5_bringup.launch.py"
+ROBOT_SH = Path(__file__).resolve().parents[2] / "robot.sh"
 STOP_TIMEOUT = 10.0  # s for ros2 launch to stop its nodes after Ctrl+C
 
 
@@ -20,10 +22,15 @@ def launch_command(
     hardware: str = "real", rviz: bool = False, cmd_server: bool | None = None
 ) -> list[str]:
     """`ros2 launch` of fr5_bringup.launch.py: the real FR5 or mock hardware, with RViz or
-    not, FAIRINO's command server or not (None: with the real arm)."""
+    not, FAIRINO's command server or not (None: with the real arm). Through robot.sh where
+    there is one (Linux): its `exec` leaves ros2 launch as the child, stopped as before."""
     if hardware not in ("real", "mock"):
         raise ValueError(f"hardware must be 'real' or 'mock', not '{hardware}'")
-    command = ["ros2", "launch", str(LAUNCH_FILE), f"hardware:={hardware}"]
+    if os.name == "posix" and ROBOT_SH.is_file():
+        command = ["bash", str(ROBOT_SH), "ros"]
+    else:
+        command = ["ros2", "launch", str(LAUNCH_FILE)]
+    command.append(f"hardware:={hardware}")
     command.append(f"rviz:={'true' if rviz else 'false'}")
     if cmd_server is not None:
         command.append(f"cmd_server:={'true' if cmd_server else 'false'}")
@@ -67,6 +74,11 @@ class Bringup:
             if line.lstrip().startswith("[ERROR]"):
                 return line.strip()
         return None
+
+    def last_line(self) -> str | None:
+        """The log's last non-empty line (robot.sh's own errors have no [ERROR]), or None."""
+        lines = [line.strip() for line in self.log_text().splitlines() if line.strip()]
+        return lines[-1] if lines else None
 
     def log_text(self) -> str:
         if self.log_file is None or not self.log_file.is_file():

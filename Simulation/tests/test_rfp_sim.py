@@ -928,6 +928,9 @@ def test_the_layout_turns_to_face_where_the_real_arm_points(tmp_path):
     try:
         editor.face_arm()  # no ROS, or nothing publishing the joints: says what to start
         assert "can't read the arm" in editor.message and editor.layout.yaw_deg == 0.0
+        pointing.append("the driver is still starting: click again in a few seconds")
+        editor.face_arm()  # the reader's own words, shown as they are
+        assert editor.message == pointing.pop() and editor.layout.yaw_deg == 0.0
         middle = editor.cell.pick_area.center
         bearing = math.atan2(middle[1], middle[0]) + math.radians(30.0)
         reach = float(np.hypot(*middle))

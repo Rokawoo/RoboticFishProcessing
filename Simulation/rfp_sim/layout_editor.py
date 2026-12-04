@@ -315,7 +315,7 @@ class LayoutEditor:
         arm_joints=None,
     ):
         """`arm_joints`: a function giving the real arm's joints now (rad, the FR5's order),
-        or None where it can't (no ROS, nothing publishing them)."""
+        or a sentence why not (shown as it is), or None where it can't."""
         from rfp_vision.settings import load_settings as load_vision_settings
 
         self.workcell_file, self.panel_file, self.log = Path(workcell_file), panel_file, log
@@ -602,10 +602,10 @@ class LayoutEditor:
         """Turn the cell about the arm so the pick area's middle lies where the real arm's
         TCP points now (point it there with the pendant first). Nothing moves."""
         joints = self.arm_joints() if self.arm_joints else None
-        if joints is None:
-            self.message = (
-                "can't read the arm: on the robot PC, start ./robot.sh ros in another terminal "
-                "(MoveIt and the driver), point the arm at the pick area's middle, click again"
+        if joints is None or isinstance(joints, str):  # a str: why not, or what to wait for
+            self.message = joints or (
+                "can't read the arm: on the robot PC, run ./robot.sh --mode setup (it starts "
+                "the driver), point the arm at the pick area's middle, click again"
             )
             self.refresh()
             return

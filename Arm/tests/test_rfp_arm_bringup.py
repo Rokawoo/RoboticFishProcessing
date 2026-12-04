@@ -3,6 +3,7 @@ file, robot.sh) without ROS: the commands, the child process, and when a mode st
 Whether the launch itself comes up needs the robot PC: ./robot.sh ros hardware:=mock."""
 
 import ast
+import os
 import sys
 import types
 from pathlib import Path
@@ -15,7 +16,10 @@ REPO = Path(__file__).resolve().parents[2]
 
 def test_the_launch_command_says_which_hardware():
     command = launch_command()
-    assert command[:3] == ["ros2", "launch", str(LAUNCH_FILE)]
+    if os.name == "posix":  # robot.sh sources FAIRINO's workspace: python3 main.py finds it
+        assert command[:3] == ["bash", str(REPO / "robot.sh"), "ros"]
+    else:
+        assert command[:3] == ["ros2", "launch", str(LAUNCH_FILE)]
     assert "hardware:=real" in command and "rviz:=false" in command
     assert not any(part.startswith("cmd_server") for part in command)  # the launch decides
     mock = launch_command("mock", rviz=True, cmd_server=False)
@@ -102,6 +106,8 @@ def test_a_launch_that_dies_on_the_way_up_is_said_at_once(tmp_path, monkeypatch)
     assert pick_place.DRIVER_STOPPED in said and str(log) in said
     log.write_text("[ERROR] [launch]: package 'fairino5_v6_moveit2_config' not found\n")
     assert pick_place.MISSING_PACKAGE in _exit_text(pick_place, link, bringup)
+    log.write_text("No workspace with FAIRINO's driver (fairino_hardware) built in your home:\n")
+    assert "No workspace with FAIRINO's driver" in _exit_text(pick_place, link, bringup)
 
 
 def _exit_text(pick_place, link, bringup) -> str:
@@ -233,7 +239,8 @@ def test_robot_sh_sources_what_bashrc_did_and_finds_fairino_s_workspace(tmp_path
         [
             bash,
             "-c",
-            'source "$0"; echo "$HOME"; echo ---; bashrc_setup_files; echo ---; driver_workspace',
+            'source "$1"; echo "$HOME"; echo ---; bashrc_setup_files; echo ---; driver_workspace',
+            "bash",  # $0: the script as $0 would look run, not sourced, and run its main
             str(script),
         ],
         check=False,
@@ -250,3 +257,108 @@ def test_robot_sh_sources_what_bashrc_did_and_finds_fairino_s_workspace(tmp_path
         f"{home_text}/fr_ws/install/setup.bash",
     ]
     assert workspace.strip() == f"{home_text}/fr_ws"  # the one with the driver built
+
+
+def test_setup_starts_the_driver_to_read_where_the_arm_points(monkeypatch):
+    """--mode setup's 'Face the arm' without ./robot.sh ros running: the first click starts
+    MoveIt and the driver, later ones read the joints; closing the editor stops it."""
+    import importlib.util
+
+    import rfp_arm.ros_link
+    from rfp_controlsys import pick_place
+
+    publishers, closed, started = [0], [], []
+
+    class FakeLink:
+        def __init__(self, name):
+            self.node = types.SimpleNamespace(count_publishers=lambda topic: publishers[0])
+
+        def joint_reader(self, names):
+            return lambda: [0.1] * len(names)
+
+        def close(self):
+            closed.append("link")
+
+    class FakeLaunch:
+        alive = True
+        log_file = Path("launch.log")
+
+        def running(self):
+            return self.alive
+
+        def stop(self):
+            closed.append("launch")
+
+        def first_error(self):
+            return "[ERROR] [ros2_control_node-5]: process has died"
+
+        def last_line(self):
+            return None
+
+        def log_text(self):
+            return "[ERROR] [ros2_control_node-5]: process has died"
+
+    find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *a: object() if name == "rclpy" else find_spec(name, *a),
+    )
+    monkeypatch.setattr(rfp_arm.ros_link, "RosLink", FakeLink)
+    launch = FakeLaunch()
+    monkeypatch.setattr(
+        pick_place, "bring_up", lambda link, mode, allowed: started.append(mode) or launch
+    )
+    read, close = pick_place.arm_joints_reader()
+    assert "starting MoveIt" in read() and started == ["check"]  # check: the real hardware
+    assert "still starting" in read() and started == ["check"]  # started once
+    publishers[0] = 1
+    assert read() == [0.1] * 6
+    launch.alive = False
+    said = read()
+    assert "stopped" in said and pick_place.DRIVER_STOPPED in said
+    close()
+    assert closed == ["link", "launch"]
+
+
+def test_a_mode_started_without_fairino_s_workspace_runs_again_through_robot_sh(
+    tmp_path, monkeypatch
+):
+    # python3 main.py --mode check with only /opt/ros sourced: the launch found FAIRINO's
+    # packages through robot.sh, but this process couldn't import fairino_msgs
+    import importlib.util
+
+    from rfp_controlsys import pick_place
+
+    ran = []
+    monkeypatch.setattr(pick_place.os, "execv", lambda path, argv: ran.append(argv))
+    monkeypatch.setattr(pick_place.os, "name", "posix")
+    monkeypatch.setattr(pick_place.sys, "argv", ["main.py", "--cycles", "1"])
+    monkeypatch.delenv(pick_place.VIA_ROBOT_SH, raising=False)
+    monkeypatch.delenv("RFP_WS", raising=False)
+    find_spec = importlib.util.find_spec
+    sourced = [False]
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *a: (
+            (object() if sourced[0] else None) if name == "fairino_msgs" else find_spec(name, *a)
+        ),
+    )
+    monkeypatch.setattr(pick_place.Path, "home", lambda: tmp_path)
+    ros = Path("/opt/ros/humble/setup.bash")
+    if not ros.is_file():
+        pytest.skip("no ROS 2 Humble here: nothing to source, it never goes through robot.sh")
+    pick_place.through_robot_sh("check")
+    assert ran == []  # no workspace with FAIRINO's driver: robot.sh would only refuse
+    (tmp_path / "fr_ws" / "install" / "share" / "fairino_hardware").mkdir(parents=True)
+    (tmp_path / "fr_ws" / "install" / "setup.bash").write_text("", encoding="utf-8")
+    assert pick_place.driver_workspace(tmp_path) == tmp_path / "fr_ws"
+    pick_place.through_robot_sh("check")  # the mode picked in a popup goes on the command line
+    assert ran == [["bash", str(REPO / "robot.sh"), "--cycles", "1", "--mode", "check"]]
+    pick_place.through_robot_sh("check")  # once only: robot.sh's run doesn't go round again
+    assert len(ran) == 1
+    monkeypatch.delenv(pick_place.VIA_ROBOT_SH)
+    sourced[0] = True
+    pick_place.through_robot_sh(None)  # ./robot.sh, or sourced by hand: runs here
+    assert len(ran) == 1
