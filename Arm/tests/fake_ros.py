@@ -366,6 +366,9 @@ class FakeRobot:
             "plan_sequence_path": self._plan_sequence,  # Pilz's MoveGroupSequenceService
         }
         self.sequences = []  # every sequence request (moveit_msgs MotionSequenceRequest)
+        # Pilz refuses a blend whose corner would pass a joint's deceleration limit: here, any
+        # blended item asked for more than this acceleration scaling (None: no limit)
+        self.blend_accel_max = None
         self.topics = {"joint_states", "robot_description"}
         self.publish_state = True  # False: a command server that sends no state (wrong driver)
         if fairino:
@@ -519,6 +522,13 @@ class FakeRobot:
         )
         if broken:
             response.response.error_code.val = -16
+            return response
+        if self.blend_accel_max is not None and any(
+            item.blend_radius > 0
+            and item.req.max_acceleration_scaling_factor > self.blend_accel_max
+            for item in items
+        ):
+            response.response.error_code.val = 99999  # "Blending failed"
             return response
         joints, rows, times = self.joints.copy(), [], []
         offset = 0.0

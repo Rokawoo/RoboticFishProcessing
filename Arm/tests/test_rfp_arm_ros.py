@@ -534,6 +534,23 @@ def test_grasp_sequence_runs_through_moveit_and_the_controller_io(ros):
     assert robot.cancels == 0
 
 
+def test_a_blend_pilz_refuses_is_planned_again_with_less_acceleration(ros):
+    # On the real FR5 Pilz refused the corners at the acceleration asked for (a joint's
+    # deceleration limit), and every carry fell back to a stop at each of its poses
+    robot, sequence, plan, steps, _ = grasp_rig(ros)
+    robot.blend_accel_max = 0.5 / 2.25 * 0.5
+    sequence.run(plan)
+    assert tuple(steps) == STEPS
+    asked = [s.items[0].req.max_acceleration_scaling_factor for s in robot.sequences]
+    assert len(asked) == 3 and asked == sorted(asked, reverse=True)  # x1, x0.6, x0.36
+    assert asked[-1] <= robot.blend_accel_max
+    assert [r.planner_id for r in robot.requests][-2:] == ["LIN", "LIN"]  # blended between
+    robot2, sequence2, plan2, steps2, _ = grasp_rig(ros)
+    robot2.blend_accel_max = 1e-6  # never: one move at a time, nothing moved by the tries
+    sequence2.run(plan2)
+    assert len(robot2.sequences) == 4 and tuple(steps2) == STEPS
+
+
 def test_without_pilz_s_sequence_service_lift_carry_and_lower_stop_at_each_corner(ros):
     robot, link = ros(fairino=True)
     del robot.services["plan_sequence_path"]

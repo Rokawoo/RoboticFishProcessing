@@ -41,6 +41,7 @@ STATE_TIMEOUT = 0.5  # s without /joint_states: the link to the arm is lost (SF-
 TABLE_GAP = 0.01  # the table's collision box ends this far below the surface (m)
 TABLE_THICKNESS = 0.05
 SLOWER_TRIES = 4  # times a too-fast point-to-point plan is planned again, slower
+BLEND_SLOWER = 0.6  # a blended plan Pilz refused: planned again with this share of the acceleration
 
 # moveit_msgs/MoveItErrorCodes
 ERROR_NAMES = {
@@ -386,14 +387,19 @@ class MoveItArm:
         velocity_scale = min(1.0, min(speed, limit) / self._max_trans_vel)
         acceleration_scale = min(1.0, accel / self._max_trans_acc)
         target = poses[-1]
-        for _ in range(SLOWER_TRIES):
+        for tries_left in reversed(range(SLOWER_TRIES)):
             try:
                 plan = self._plan_sequence(poses, velocity_scale, acceleration_scale, blend)
             except ArmError as e:
                 if e.code != E_MOTION:
                     raise
-                self._log(f"   (not blended: {e.message})")
-                return False
+                if not tries_left:
+                    self._log(f"   (not blended: {e.message})")
+                    return False
+                # Pilz's corners exceed a joint's deceleration limit at the Cartesian
+                # acceleration asked for ("set the acceleration scaling factor lower")
+                acceleration_scale *= BLEND_SLOWER
+                continue
             check = self._check(plan, target, limit)
             if not check.too_fast:
                 break

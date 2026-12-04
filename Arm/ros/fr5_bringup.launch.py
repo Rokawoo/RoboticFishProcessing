@@ -17,7 +17,11 @@ What it does that FAIRINO's demo.launch.py doesn't:
   ros2_control_node dies;
 - joint_limits.yaml next to this file: FAIRINO's limits with real accelerations (theirs are
   0.7 rad/s2: a 30 degree point-to-point move took over 5 s at the pipeline's scaling);
-- Pilz's sequence capability in move_group (blended moves: MoveGroupSequenceService);
+- Pilz's sequence capability in move_group (blended moves: MoveGroupSequenceService), and
+  Pilz as move_group's default planning pipeline: Humble's sequence service plans every item
+  with the default pipeline whatever the request names, and with OMPL there its "LIN" items
+  were RRTConnect paths (a lift swung j1 160 deg), whose re-timing left accelerations at the
+  ends that Pilz's blender refused ("Blending failed");
 - FAIRINO's command server (I/O, controller state) with the real arm, started once the
   controllers are up: a 3.7 controller takes one SDK connection, which the driver needs
   first. cmd_server:=false leaves it out, e.g. when it runs in another terminal.
@@ -36,6 +40,7 @@ ROBOT = "fairino5_v6_robot"
 PACKAGE = "fairino5_v6_moveit2_config"
 MOCK = "mock_components/GenericSystem"
 REAL = "fairino_hardware/FairinoHardwareInterface"
+PIPELINE = "pilz_industrial_motion_planner"  # the only one rfp_arm plans with
 CAPABILITIES = (
     "pilz_industrial_motion_planner/MoveGroupSequenceAction "
     "pilz_industrial_motion_planner/MoveGroupSequenceService"
@@ -83,6 +88,7 @@ def _actions(context):
     config = (
         MoveItConfigsBuilder(ROBOT, package_name=PACKAGE)
         .joint_limits(file_path=str(HERE / "joint_limits.yaml"))
+        .planning_pipelines(default_planning_pipeline=PIPELINE)
         .to_moveit_configs()
     )
     description = robot_description(share / "config" / f"{ROBOT}.urdf.xacro", hardware)

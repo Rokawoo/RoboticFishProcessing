@@ -26,6 +26,10 @@ def test_the_launch_command_says_which_hardware():
 
 def test_the_launch_file_swaps_in_the_real_driver_without_touching_fairino_s_files():
     source = LAUNCH_FILE.read_text(encoding="utf-8")
+    # Humble's sequence service plans with move_group's default pipeline whatever the request
+    # names: with OMPL there, blended "LIN" items were RRTConnect paths
+    assert ".planning_pipelines(default_planning_pipeline=PIPELINE)" in source
+    assert 'PIPELINE = "pilz_industrial_motion_planner"' in source
     tree = ast.parse(source)  # valid Python; it imports ROS only when launched
     names = {node.targets[0].id: node.value for node in tree.body if isinstance(node, ast.Assign)}
     assert ast.literal_eval(names["MOCK"]) == "mock_components/GenericSystem"
