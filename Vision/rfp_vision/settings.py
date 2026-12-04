@@ -170,6 +170,13 @@ class VisionSettings:
 
     # Stability over the frames of one observation (VS-52)
     stable_frames: int = 3
+    # The fish list is measured on the last frame with its depth averaged over the look's
+    # frames: stereo noise grows with the square of the distance, and the looks are from
+    # 0.5-0.65 m, past the D405's best range. False: the last frame's depth alone
+    average_depth: bool = True
+    # A frame's depth is averaged in where it is within this share of the distance of the
+    # last frame's (an edge or a stray pixel further off: the last frame's alone)
+    depth_agree_share: float = 0.03
     stable_position_m: float = 0.005
     stable_along_raised_m: float = 0.03  # outlined by depth: along its body (its ends)
     stable_heading_deg: float = 5.0

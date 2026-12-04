@@ -49,6 +49,7 @@ vision:
                                 # reports another
   min_confidence: 0.60          # weaker detections are flagged low_confidence: not picked
   use_depth: true               # false: every fish is put on the table plane
+  average_depth: true           # a look's depth averaged over its frames; false: its last frame's
   align_to_surface: true        # tilt the cups onto the fish's sloping surface
   require_heading: false        # true: don't pick fish whose head end is unclear
   min_heading_confidence: 0.6

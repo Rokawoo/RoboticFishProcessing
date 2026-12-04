@@ -2,6 +2,7 @@
 Synthetic fish and frames; no camera, model or GPU."""
 
 import copy
+import dataclasses
 import math
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,7 +31,7 @@ from rfp_vision.geometry import (
 from rfp_vision.hold_monitor import HoldMonitor
 from rfp_vision.overlay import add_status, cup_circles, draw_axes, draw_fish_list
 from rfp_vision.settings import Catfish, HoldSettings, StandIn, VisionSettings, load_settings
-from rfp_vision.vision_system import VisionSystem
+from rfp_vision.vision_system import VisionSystem, average_depth
 
 # Width of the stand-in fish along its length, tail to head, as a share of the length
 # (measured on its labeled outlines), narrowed to a real catfish's proportions.
@@ -483,6 +484,71 @@ def test_vision_system_observes_over_several_frames():
     assert add_status(image, ["state", "more"]).shape[0] > image.shape[0]
     vision.close()
     assert camera.closed
+
+
+def noisy_look(noise: float = 0.002, seed: int = 5) -> list[Frame]:
+    """Three frames of one look at a fish, each with its own depth noise (m RMS; the D405's
+    at 0.35 m is about 1.5 mm on a plain surface)."""
+    frame, _ = render([(0.40, -0.10, ALONG_Y, 0.9)])
+    rng = np.random.default_rng(seed)
+    return [
+        dataclasses.replace(
+            frame,
+            depth=frame.depth + rng.normal(0, noise, frame.depth.shape).astype(np.float32),
+            frame_id=i + 1,
+        )
+        for i in range(3)
+    ]
+
+
+def test_a_look_s_depth_is_averaged_where_its_frames_agree():
+    truth = render([(0.40, -0.10, ALONG_Y, 0.9)])[0].depth
+    frames = noisy_look()
+    first, second, last = (f.depth for f in frames)
+    last[100, 100] = 0.0  # the last frame measured nothing here
+    first[200, 200] = truth[200, 200] - 0.10  # a stray pixel (or an edge) in one frame
+    first[300, 300] = 0.0  # an earlier frame measured nothing: the others count
+    averaged = average_depth(frames, 0.03)
+    assert averaged.frame_id == 3 and averaged.color is frames[-1].color
+    assert averaged.depth.dtype == last.dtype and last[200, 200] != averaged.depth[200, 200]
+    error = (averaged.depth - truth)[last > 0]
+    assert np.std(error) == pytest.approx(0.002 / math.sqrt(3), rel=0.05)  # was 2 mm
+    assert averaged.depth[100, 100] == 0.0  # nothing measured stays so
+    for row, column in ((200, 200), (300, 300)):  # the other two frames' mean
+        both = (second[row, column] + last[row, column]) / 2
+        assert averaged.depth[row, column] == pytest.approx(both, abs=1e-6)
+    assert average_depth(frames[-1:], 0.03) is frames[-1]  # one frame: as it is
+
+
+def look_measuring(averaged: bool):
+    """A look at noisy_look's frames: (its frames, the frames its fish lists were measured on,
+    the observation)."""
+    frames = noisy_look()
+    detections = render([(0.40, -0.10, ALONG_Y, 0.9)])[1]
+    camera = FakeCamera([(frame, detections) for frame in frames])
+    detector = SimpleNamespace(detect=lambda image: camera.detections)
+    located, measured = locator(), []
+
+    def locate(frame, found, t_base_camera, measure=located.locate):
+        measured.append(frame)
+        return measure(frame, found, t_base_camera)
+
+    located.locate = locate
+    settings = VisionSettings(fish_type="catfish", average_depth=averaged)
+    return frames, measured, VisionSystem(camera, detector, located, settings).observe(CAMERA)
+
+
+def test_each_frame_of_a_look_is_measured_on_the_look_s_averaged_depth():
+    # Each on its own depth, noise alone moved a fish between frames (the model's outline
+    # judged by depth in each) and it was set aside as unstable
+    frames, measured, observation = look_measuring(averaged=True)
+    pairs = list(zip(frames, measured, strict=True))
+    assert all(f.color is m.color and f.frame_id == m.frame_id for f, m in pairs)  # its own
+    assert measured[0].depth is measured[1].depth is measured[2].depth  # on one depth,
+    assert np.array_equal(measured[0].depth, average_depth(frames, 0.03).depth)  # the look's
+    assert observation.frame is measured[-1] and observation.fish_list.valid[0].fish_id == 1
+    frames, measured, observation = look_measuring(averaged=False)
+    assert measured == frames  # each on its own depth
 
 
 # ---------------------------------------------------------------------------
