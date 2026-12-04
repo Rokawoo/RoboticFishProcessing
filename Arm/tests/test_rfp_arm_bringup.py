@@ -14,6 +14,16 @@ from rfp_arm.bringup import LAUNCH_FILE, Bringup, launch_command
 REPO = Path(__file__).resolve().parents[2]
 
 
+def _pick_place():
+    """rfp_controlsys.pick_place, or the test skipped without its extras: CI installs only the
+    dev extra, and the rest of this file runs there (robot.sh's functions in a real bash)."""
+    for module in ("numpy", "cv2", "yaml"):
+        pytest.importorskip(module)
+    from rfp_controlsys import pick_place
+
+    return pick_place
+
+
 def test_the_launch_command_says_which_hardware():
     command = launch_command()
     if os.name == "posix":  # robot.sh sources FAIRINO's workspace: python3 main.py finds it
@@ -90,7 +100,7 @@ def test_the_launch_swaps_either_plugin_and_starts_the_server_once_the_driver_is
 
 def test_a_launch_that_dies_on_the_way_up_is_said_at_once(tmp_path, monkeypatch):
     sys.path.insert(0, str(REPO / "ControlSys"))
-    from rfp_controlsys import pick_place
+    pick_place = _pick_place()
 
     link = types.SimpleNamespace(node=types.SimpleNamespace(count_publishers=lambda topic: 0))
     log = tmp_path / "launch.log"
@@ -155,7 +165,7 @@ def test_without_ros_on_the_path_it_says_to_use_robot_sh():
 
 
 def test_a_mode_starts_moveit_only_if_nothing_runs_and_the_panel_allows_it(monkeypatch, capsys):
-    from rfp_controlsys import pick_place
+    pick_place = _pick_place()
 
     started = []
     monkeypatch.setattr(Bringup, "start", lambda self: started.append(self.command))
@@ -265,7 +275,8 @@ def test_setup_starts_the_driver_to_read_where_the_arm_points(monkeypatch):
     import importlib.util
 
     import rfp_arm.ros_link
-    from rfp_controlsys import pick_place
+
+    pick_place = _pick_place()
 
     publishers, closed, started = [0], [], []
 
@@ -330,7 +341,7 @@ def test_a_mode_started_without_fairino_s_workspace_runs_again_through_robot_sh(
     # isn't faked: on Windows that made every Path a PosixPath and stopped pytest itself.)
     import importlib.util
 
-    from rfp_controlsys import pick_place
+    pick_place = _pick_place()
 
     ran = []
     monkeypatch.setattr(pick_place.os, "execv", lambda path, argv: ran.append(argv))
