@@ -1125,6 +1125,25 @@ def test_the_approach_follows_a_sloping_surface():
     rig = Rig()
     rig.sequence.run(p)
     assert tuple(rig.steps) == STEPS and np.allclose(rig.arm.moves[1][1], p.approach_end)
+    assert p.back_out is None  # a little tilt: lifted straight up
+
+
+def test_a_steep_grasp_draws_the_fish_back_along_the_approach_before_the_lift():
+    # A fish lying tilted in a box: lifted straight up at once, the tool turned upright about
+    # the cups and swung the gripper toward the box's side
+    steep = make_workcell(lambda d: d["grasp"].update(max_approach_tilt_deg=40.0))
+    fish = sloping_fish(25.0)
+    p = plan_grasp(steep, fish, True, 0.60, 0.10, SLOT, math.radians(90))
+    assert poses.tilt_from_down(p.surface) == pytest.approx(math.radians(25))
+    assert np.allclose(p.back_out, p.pregrasp)  # back the way the cups came, still tilted
+    assert np.allclose(p.lift[:2, 3], p.back_out[:2, 3])  # then up, tool level again
+    assert list(p.poses())[:4] == ["pre-grasp", "approach", "back out", "lift"]
+    rig = Rig(cell=steep)
+    rig.sequence.run(p)
+    assert tuple(rig.steps) == STEPS
+    moved = [pose for _, pose in rig.arm.moves]
+    at = max(i for i, pose in enumerate(moved) if np.allclose(pose, p.back_out))  # not pre-grasp
+    assert np.allclose(moved[at - 1], p.approach_end) and np.allclose(moved[at + 1], p.lift)
 
 
 def lowest(rig) -> float:

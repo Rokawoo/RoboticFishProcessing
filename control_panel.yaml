@@ -36,6 +36,7 @@ workcell:
     seal_dwell: 0.6             # s for the vacuum to build up
     release_dwell: 0.6          # s for it to let go
     lift_height_max: 0.50       # m above the table
+    max_approach_tilt_deg: 40   # the cups lean at most this far (a fish lying tilted in a box)
   tool:
     wrist_range_deg: [-170, 170]   # how far the last joint may turn (vacuum tube)
   placement:

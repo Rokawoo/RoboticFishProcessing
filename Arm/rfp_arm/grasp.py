@@ -48,6 +48,10 @@ WRIST_MARGIN = math.radians(10.0)
 # turned so the wrist goes evenly from grasp to slot: along one straight move the base swings
 # unevenly, which can drag the wrist into its stop half way
 CARRY_WRIST_STEP = math.radians(45.0)
+# Cups this far off vertical draw the fish back off its surface along the approach before
+# the lift, which turns the tool upright: lifted straight up at once, the tool turned about
+# the cups, and the gripper swung toward what the fish lay against (a box's side)
+BACK_OUT_TILT = math.radians(12.0)
 CARRY_STEP = 0.15
 TURN_SPOT_STEP = 0.05  # m between the spots tried for turning a held fish where it has room
 # m: a fish may be set down again this close to where the cups took it (which can be past
@@ -86,6 +90,9 @@ class GraspPlan:
     # evenly the way the plan chose (a straight move alone turns the tool the short way,
     # which can wind the wrist into its stop half way)
     carry_via: list = field(default_factory=list)
+    # the fish drawn back off its surface along the approach before the lift (cups tilted
+    # past BACK_OUT_TILT), or None
+    back_out: np.ndarray | None = None
 
     @property
     def wrist_sweep(self) -> float | None:
@@ -99,9 +106,11 @@ class GraspPlan:
         return pose
 
     def poses(self) -> dict[str, np.ndarray]:
+        backed = {} if self.back_out is None else {"back out": self.back_out}
         return {
             "pre-grasp": self.pregrasp,
             "approach": self.approach_end,
+            **backed,
             "lift": self.lift,
             "carry": self.carry,
             "lower": self.lower,
@@ -181,11 +190,16 @@ def plan_grasp(
             place_yaw = wrap(grasp_yaw + fish_turn)
             angles = None
             place = at_slot(grasp_yaw, place_yaw)
+            on_fish = None  # j6 with the cups tilted onto the fish
             if wrist and now is not None:
                 wrist_grasp = wrist(tool_down((x, y, lift_z), grasp_yaw))
                 wrist_slot = wrist(tool_down((place[0], place[1], lift_z), place_yaw))
                 if wrist_grasp is not None and wrist_slot is not None:
                     angles = (now, wrist_grasp, wrist_slot)
+                if tilt > 1.0:
+                    leaned = grasp_pose.copy()
+                    leaned[:3, :3] = grasp_pose[:3, :3] @ rot_z(flip)
+                    on_fish = wrist(leaned)
             predicted = angles is not None
             if not predicted:  # the arm can't tell: the wrist turns as the tool's yaw does
                 start = center + wrap(grasp_yaw - tool_yaw)
@@ -196,7 +210,7 @@ def plan_grasp(
                 to_grasp = abs(begin - center) + abs(grasp_at - center)
             else:
                 to_grasp = abs(grasp_at - begin)
-            targets = (grasp_at, slot_at)
+            targets = (grasp_at, slot_at) + (() if on_fish is None else (on_fish,))
             ways.append(
                 {
                     "inside": all(low <= a <= high for a in targets),
@@ -270,6 +284,9 @@ def plan_grasp(
     press = min(g.press_distance, g.max_press)
     plan.approach_end = plan.at_depth(-g.dry_run_standoff if dry_run else press)
     end = plan.approach_end[:3, 3]
+    if math.radians(tilt) > BACK_OUT_TILT:
+        plan.back_out = plan.pregrasp.copy()
+        end = plan.back_out[:3, 3]
     plan.lift = tool_down((end[0], end[1], max(lift_z, end[2] + g.lift_margin)), grasp_yaw)
     for name, pose in plan.poses().items():
         held = fish_length if name in ("lift", "carry", "lower") else 0.0
@@ -436,6 +453,7 @@ def plan_problem(plan: GraspPlan, workcell: Workcell, chain: Chain, joints) -> s
     steps = [
         ("pre-grasp", plan.pregrasp),
         ("approach", plan.approach_end),
+        *([] if plan.back_out is None else [("lift", plan.back_out)]),
         ("lift", plan.lift),
         *(("carry", via) for via in plan.carry_via),
         ("carry", plan.carry),
@@ -446,6 +464,12 @@ def plan_problem(plan: GraspPlan, workcell: Workcell, chain: Chain, joints) -> s
         q = chain.ik(workcell.tip_of_tcp(pose), q)
         if q is None:
             return f"no joint solution at '{step}' in the arm's posture"
+        low, high = workcell.wrist_range
+        if not low - 1e-6 <= q[-1] <= high + 1e-6:  # the cups tilted onto a fish turn j6 too
+            return (
+                f"the wrist would turn to {math.degrees(q[-1]):.0f} deg at '{step}' (range "
+                f"{math.degrees(low):.0f} to {math.degrees(high):.0f}: the vacuum tube)"
+            )
         hit = workcell.collision.hit(chain, q) if workcell.collision is not None else None
         if hit:
             return f"{hit} at '{step}'"
@@ -501,11 +525,15 @@ class GraspSequence:
         self._floor = -math.inf  # z in {B} the cups' lips stay above on the way down
         self._seen_floor: float | None = None  # the camera's table where it stopped them
         self._carried = 0  # carry stops reached: a carry planned again goes on from there
+        self._watch = True  # the camera's table watched on the way down (run's watch_table)
 
-    def run(self, plan: GraspPlan, table_z: float | None = None) -> None:
+    def run(self, plan: GraspPlan, table_z: float | None = None, watch_table: bool = True) -> None:
         """All nine steps. Raises ArmError (the arm stopped at `self.step`) or OperatorStop.
-        `table_z`: the table vision measured around the fish; the cups' lips stay
-        table_clearance above it and above table.z, whichever is higher."""
+        `table_z`: the table (or the box's floor) vision measured around the fish; the cups'
+        lips stay table_clearance above it and above table.z, whichever is higher.
+        `watch_table` False: the camera's table on the way down isn't watched (a fish in a
+        box: the lowest surface in view is the box's floor, or the fish's own side)."""
+        self._watch = watch_table
         m = self.workcell.motion
         table = self.workcell.table_z if table_z is None else max(self.workcell.table_z, table_z)
         self._floor = table + self.workcell.table_clearance
@@ -538,6 +566,8 @@ class GraspSequence:
         self._send(self.workcell.grasp.press_end_commands)
         self._begin("lift")
         if not self._blended(plan):  # one at a time, a stop at each corner
+            if plan.back_out is not None:
+                self._move(lambda: self._lin(plan.back_out, m.carry_speed))
             self._move(lambda: self._lin(plan.lift, m.carry_speed))
             self._begin("carry")
             self._move(lambda: self._carry(plan.carry, plan.carry_via))
@@ -558,9 +588,11 @@ class GraspSequence:
         through = getattr(self.arm, "move_through", None)
         if through is None or m.blend_radius <= 0:
             return False
-        poses = [plan.lift, *plan.carry_via, plan.carry, plan.lower]
+        backed = [] if plan.back_out is None else [plan.back_out]
+        poses = [*backed, plan.lift, *plan.carry_via, plan.carry, plan.lower]
         corners = [self.arm.tcp_pose()[:3, 3]] + [p[:3, 3] for p in poses]
-        segments = ["lift", *["carry"] * (len(plan.carry_via) + 1), "lower"]
+        segments = ["lift"] * (len(backed) + 1) + ["carry"] * (len(plan.carry_via) + 1)
+        segments.append("lower")
         steps = ("lift", "carry", "lower")
 
         def reach(step: str) -> None:  # each step on the way is begun, in order
@@ -627,7 +659,8 @@ class GraspSequence:
         g, m = self.workcell.grasp, self.workcell.motion
         self.contact_depth = None
         self._seen_floor = None
-        guard = None if self._table_below is None else self._too_low  # the camera watching
+        watched = self._table_below is not None and self._watch
+        guard = self._too_low if watched else None  # the camera watching
         feel = g.feel_contact and not plan.dry_run and self.arm.contact_force() is not None
         if not feel:
             press = -g.dry_run_standoff if plan.dry_run else min(g.press_distance, g.max_press)
@@ -692,7 +725,7 @@ class GraspSequence:
     def _too_low(self) -> bool:
         """Polled on the way down: whether the cups' lowest lip has come table_clearance
         close to the table the camera sees now (kept, to say so)."""
-        if self._table_below is None:
+        if self._table_below is None or not self._watch:
             return False
         table = self._table_below()
         if table is None:

@@ -845,6 +845,7 @@ class PickPlaceCycle:
             "length_mm": round(fish.total_length * 1000),
             "thickness_mm": round(fish.thickness * 1000),
             "tilt_deg": round(math.degrees(fish.surface_tilt), 1),
+            "raised": fish.raised,
             "confidence": round(fish.confidence, 2),
             "slot": self._slot + 1,
             "attempt": self._attempts.count(fish.middle) + 1,
@@ -889,7 +890,8 @@ class PickPlaceCycle:
                     f"sweeps {math.degrees(plan.wrist_sweep):.0f} deg; carried "
                     f"{(plan.carry[2, 3] - cell.table_z) * 1000:.0f} mm up"
                 )
-            self.sequence.run(plan, fish.table_z if fish.table_measured else None)
+            measured = fish.table_measured or fish.raised  # the table, or the box's floor
+            self.sequence.run(plan, fish.table_z if measured else None, watch_table=not fish.raised)
         except ArmError as error:
             row.update(result="failed", failure_code=error.code, detail=error.message,
                        failed_step=self.sequence.step or "plan")  # fmt: skip

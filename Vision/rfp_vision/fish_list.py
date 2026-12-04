@@ -14,6 +14,7 @@ import numpy as np
 
 from rfp_vision import fish_heading
 from rfp_vision.camera import Frame
+from rfp_vision.depth_fish import fish_from_depth
 from rfp_vision.detector import Detection
 from rfp_vision.geometry import (
     deproject,
@@ -81,6 +82,9 @@ class Fish:
     detail: str = ""  # what the first failed check measured, for the operator
     table_z: float | None = None  # the table around it in {B}: measured, else the workcell's
     table_measured: bool = False
+    # Off the table (on or against something, propped up): outlined by depth, its heights
+    # from its own body (`table_z`: under its top by the body's thickness)
+    raised: bool = False
     # Of the outline in {B}, along the body axis of `seen_at` from its middle (m): where its
     # ends are as seen, and whether each (-axis end, +axis end) runs out of the image
     seen_span: tuple[float, float] | None = None
@@ -255,9 +259,28 @@ class FishLocator:
 
         # The table around it, from depth: the fish's height and its outline's plane are
         # measured from there, so a wrong workcell table.z (or camera height) doesn't scale it.
+        # Off the table, or the model's outline taking in what it lies on: outlined by depth
+        # (depth_fish.py, depth_outline).
         table_z = self.table_z
         depth = s.use_depth and frame.depth is not None
-        if depth and s.measure_table:
+        outline3d = body = None
+        if depth and s.depth_outline != "off":
+            body = fish_from_depth(frame, polygon, t_base_camera, s)
+            if body is not None:
+                fish.raised = (
+                    body.beside_z - self.table_z >= s.raised_min_m
+                    or body.tilt >= math.radians(s.max_surface_tilt_deg)
+                )
+                took_in = body.took_in >= s.depth_took_in
+                if fish.raised or took_in or s.depth_outline == "always":
+                    polygon, outline3d = body.outline_px, body.outline
+                    fish.mask_polygon = polygon
+                    _, centroid_px, _ = fish_heading.polygon_moments(polygon)
+                    failed.discard("out_of_frame")  # the model's outline took in more
+                    # twice the margin: depth's edge moves a few px from frame to frame
+                    if touches_border(polygon, frame.size, 2 * s.border_margin_px):
+                        failed.add("out_of_frame")
+        if depth and s.measure_table and not fish.raised:
             around = self._table_around(frame, polygon, t_base_camera)
             if around is not None and abs(around - self.table_z) <= s.table_search_m:
                 table_z, fish.table_measured = around, True
@@ -271,6 +294,9 @@ class FishLocator:
         if depth:
             points = self._surface_points(frame, polygon, t_base_camera)
             top = self._surface_from_depth(frame, centroid_px, t_base_camera)
+            if fish.raised:  # under its top by its body's thickness, whatever it lies on
+                at = top[2] if top is not None else float(np.percentile(points[:, 2], 90))
+                table_z = fish.table_z = at - body.thickness
             if top is not None:
                 fish.thickness = float(top[2] - table_z)
             elif len(points) >= MIN_BODY_POINTS:
@@ -284,7 +310,10 @@ class FishLocator:
         # about half way up, so that is the plane its pixels are put on; using the top
         # surface instead would shift an off-center fish toward the camera by centimeters.
         outline_z = table_z + max(fish.thickness, 0.0) * s.outline_height_share
-        outline = pixels_on_plane(frame.intrinsics, t_base_camera, polygon, outline_z)
+        if outline3d is not None:  # each point where depth puts it (a raised, tilted fish)
+            outline = outline3d
+        else:
+            outline = pixels_on_plane(frame.intrinsics, t_base_camera, polygon, outline_z)
         if not np.isfinite(outline).all():
             details["geometry_out_of_range"] = "its outline doesn't reach the table"
             return _finish(fish, failed | {"geometry_out_of_range"}, details)
@@ -322,12 +351,14 @@ class FishLocator:
         # first they fit on, else the balance point (the fish given to the arm are big
         # enough; the hold check tells). The cups lean onto the body's plane under them.
         offsets = self._grasp_offsets(fish.total_length, fish.heading_known)
+        # a fish lying tilted in a box: the cups lean further onto it
+        lean_max = math.radians(s.raised_max_tilt_deg if fish.raised else s.max_surface_tilt_deg)
         grasp_xy, plane, found = center + direction * offsets[0], middle_plane, None
         for distance in offsets:
             point = center + direction * distance
             if not self._footprint_fits(outline_xy, point, axis):
                 continue
-            sealed, under_cups = self._cup_contact(points, point, axis)
+            sealed, under_cups = self._cup_contact(points, point, axis, lean_max)
             if found is None or sealed is not False:  # None: too little depth to tell
                 found = (point, under_cups)
             if sealed is not False:
@@ -340,7 +371,7 @@ class FishLocator:
             normal, height = plane
             fish.thickness = float(height - table_z)
             fish.surface_tilt = float(math.acos(min(1.0, normal[2])))
-            if s.align_to_surface and fish.surface_tilt <= math.radians(s.max_surface_tilt_deg):
+            if s.align_to_surface and fish.surface_tilt <= lean_max:
                 approach = -normal
         surface = np.array([grasp_xy[0], grasp_xy[1], self._top(table_z, fish, fish.thickness)])
 
@@ -349,6 +380,8 @@ class FishLocator:
             fish_heading.width_profile(outline_xy, center, axis, [offset])[0]
         )
         width_middle = float(fish_heading.width_profile(outline_xy, center, axis, [0.0])[0])
+        if outline3d is not None:  # the body's own width (fins come and go from frame to frame)
+            width_middle = body.width
         fish.bbox = (
             float(outline_xy[:, 0].min()), float(outline_xy[:, 0].max()),
             float(outline_xy[:, 1].min()), float(outline_xy[:, 1].max()),
@@ -491,7 +524,7 @@ class FishLocator:
         away = center - middle[:2]
         return rise, (normal, middle[2] - (normal[0] * away[0] + normal[1] * away[1]) / normal[2])
 
-    def _cup_contact(self, points: np.ndarray | None, point_xy, axis):
+    def _cup_contact(self, points: np.ndarray | None, point_xy, axis, lean_max=None):
         """
         Whether all six cups would seal with their middle at `point_xy` (None: the depth
         can't tell, fewer than min_cups_measured cups have depth under them), and the body's
@@ -522,7 +555,9 @@ class FishLocator:
         normal = np.array([-gradient[0], -gradient[1], 1.0])
         normal /= np.linalg.norm(normal)
         tilt = math.acos(min(1.0, normal[2]))
-        lean = s.align_to_surface and tilt <= math.radians(s.max_surface_tilt_deg)
+        if lean_max is None:
+            lean_max = math.radians(s.max_surface_tilt_deg)
+        lean = s.align_to_surface and tilt <= lean_max
         slope = fit[:2] if lean else np.zeros(2)  # the plane the cups are pressed onto
         lips = []
         for a, b, near in under:
@@ -645,9 +680,27 @@ def merge_stable(lists: list[FishList], settings: VisionSettings) -> FishList:
             same = match_fish(fish, earlier.valid, settings.match_distance_m)
             if (
                 same is None
-                or np.linalg.norm(same.middle - fish.middle) > settings.stable_position_m
+                or _moved(same, fish, settings)
                 or heading_difference(same, fish) > math.radians(settings.stable_heading_deg)
             ):
                 _finish(fish, set(fish.failures) | {"unstable"})
                 break
     return result
+
+
+def _moved(before: Fish, now: Fish, settings: VisionSettings) -> bool:
+    """Whether a fish's middle moved between two frames. Outlined by depth (off the table):
+    along its body by up to stable_along_raised_m (its ends, where it tapers to what it lies
+    on, came and went by centimeters from frame to frame), across it twice stable_position_m
+    (its fins' edges: up to 8 mm), up and down three times."""
+    offset = now.middle - before.middle
+    if not now.raised:
+        return float(np.linalg.norm(offset)) > settings.stable_position_m
+    axis = np.array([math.cos(now.heading), math.sin(now.heading)])
+    along = abs(float(offset[:2] @ axis))
+    across = float(np.hypot(*(offset[:2] - axis * (offset[:2] @ axis))))
+    return (
+        across > settings.stable_position_m * 2
+        or abs(float(offset[2])) > settings.stable_position_m * 3  # not where the cups go
+        or along > settings.stable_along_raised_m
+    )

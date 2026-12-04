@@ -15,6 +15,7 @@ from rfp_arm.poses import (
     from_parts,
     interpolate,
     rotation_angle,
+    tool_down,
     transform,
     wrap,
 )
@@ -223,13 +224,28 @@ def wrist_angle_at(chain: Chain, joints: Mapping[str, float], tip_pose: np.ndarr
 
     With the tool vertical its yaw is the base angle plus or minus the last joint's, and
     the tool axis keeps a fixed sideways offset from the plane the arm reaches in. Both
-    constants are read off the present posture, so no inverse kinematics is needed.
+    constants are read off the present posture, so no inverse kinematics is needed. A tool
+    tilted at `tip_pose` (onto a sloping fish): the chain's inverse kinematics, seeded with
+    that answer for the tool straight down there (a 25 degree tilt moved j6 by up to ~25).
     """
     names = chain.joint_names
     first, last = joints[names[0]], joints[names[-1]]
     now = chain.fk(joints)
-    if abs(now[2, 2]) < 0.99 or abs(tip_pose[2, 2]) < 0.99 or now[2, 2] * tip_pose[2, 2] < 0:
+    if abs(now[2, 2]) < 0.99 or now[2, 2] * tip_pose[2, 2] < 0:
         return None
+    if abs(tip_pose[2, 2]) < 0.99:
+        level = tip_pose.copy()
+        level[:3, :3] = tool_down(
+            (0.0, 0.0, 0.0), float(np.arctan2(tip_pose[1, 0], tip_pose[0, 0]))
+        )[:3, :3]
+        if now[2, 2] > 0:  # this chain's tool points up when "vertical"
+            level[:3, :3] = level[:3, :3] @ np.diag([1.0, -1.0, -1.0])
+        straight = wrist_angle_at(chain, joints, level)
+        if straight is None:
+            return None
+        seed = [joints[name] for name in names[:-1]] + [straight]
+        solved = chain.ik(tip_pose, seed)
+        return straight if solved is None else float(solved[-1])
 
     def yaw(pose: np.ndarray) -> float:
         return float(np.arctan2(pose[1, 0], pose[0, 0]))

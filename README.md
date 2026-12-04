@@ -160,6 +160,8 @@ The cell as shipped, from above, before `cell_yaw_deg` turns all of it about the
 
 **The fish:** `vision.fish_type` in the panel, `stand_in` (printed) or `catfish` (real). Fish bigger than the type's sizes aren't picked (two seen as one); `balance_ahead_share` puts the cups that far ahead of the middle, toward the heavier head.
 
+**A fish off the table** (in a box, propped on something, tilted): vision outlines it from depth by its own shape, a body standing out along its length, whatever it lies on (`vision.depth_outline`: `raised` by default, `always`, `off`), measures its height from its own body, and leans the cups onto it up to `raised_max_tilt_deg` (the arm's own limit: `grasp.max_approach_tilt_deg`). Tilted cups back the fish out along the approach before lifting.
+
 **Measuring:** bring the cups' middle over the point, pointing straight down, and run `pick_place.py --mode check`: it prints the cups' position (`TCP (mm)`) and the joints (`joints (deg)`, for `joints_deg`). The pendant shows the flange: same x and y, different z.
 
 **Touch-off:** in `--mode check`, jog the cups (manual mode) until their lips just touch the table. It prints how high the cups are over `table.z` and over the table the camera sees: both should read about 0 mm. The first comes from the arm alone (`table.z`, `tool.tcp`); the second from the camera's mount too (its height on the gripper isn't calibrated: measure it).

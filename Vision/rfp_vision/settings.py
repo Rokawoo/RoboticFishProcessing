@@ -84,6 +84,7 @@ class StandIn(FishType):
 
 
 FISH_TYPES = ("stand_in", "catfish")
+DEPTH_OUTLINES = ("off", "raised", "always")
 
 
 @dataclass
@@ -116,9 +117,21 @@ class VisionSettings:
     table_gap_m: float = 0.01
     table_ring_m: float = 0.04
     table_search_m: float = 0.15
+    # The outline from depth (depth_fish.py: the body standing out as a ridge along its
+    # length, whatever it lies on). The model's outline of a white fish in a white-lined box
+    # took in the box. "raised": for a fish off the table (what lies beside it raised_min_m
+    # or more over table.z, or tilted past max_surface_tilt_deg), or one whose model outline
+    # takes in depth_took_in of what isn't its body; "always"; "off"
+    depth_outline: str = "raised"
+    raised_min_m: float = 0.03
+    depth_took_in: float = 0.15
+    outline_min_rise_m: float = 0.02  # less than this over what lies beside it: no body there
     # The fish's surface under the cups, from depth: the cups are tilted onto it
     align_to_surface: bool = True  # False: always approach straight down
     max_surface_tilt_deg: float = 15.0  # a steeper surface is approached straight down (AS-21)
+    # The same for a fish on a raised ground (a box), where it may lie tilted; the arm's own
+    # limit is grasp.max_approach_tilt_deg (Arm/rfp_arm/workcell.py)
+    raised_max_tilt_deg: float = 40.0
     surface_fit_rms_m: float = 0.012  # a rougher fit isn't trusted
 
     # Heading (fish_heading.py, H-20)
@@ -154,6 +167,7 @@ class VisionSettings:
     # Stability over the frames of one observation (VS-52)
     stable_frames: int = 3
     stable_position_m: float = 0.005
+    stable_along_raised_m: float = 0.03  # outlined by depth: along its body (its ends)
     stable_heading_deg: float = 5.0
     match_distance_m: float = 0.05  # the same fish in two fish lists
 
@@ -162,6 +176,8 @@ class VisionSettings:
     def __post_init__(self) -> None:
         if self.fish_type not in FISH_TYPES:
             raise ValueError(f"fish_type must be one of {', '.join(FISH_TYPES)}")
+        if self.depth_outline not in DEPTH_OUTLINES:
+            raise ValueError(f"depth_outline must be one of {', '.join(DEPTH_OUTLINES)}")
 
     def lens(self):
         """The camera's intrinsics as these settings describe it (no camera to ask)."""

@@ -689,14 +689,18 @@ def test_surface_slope_tilts_the_grasp_and_helps_tell_head_from_tail():
 
     level = locator(align_to_surface=False).locate(frame, detections, CAMERA).fish[0]
     assert np.allclose(level.grasp_pose[:3, 2], (0, 0, -1)) and level.surface_tilt > 0.05
-    frame, detections = render([middle], slope=0.50)  # steeper than the cups may lean:
-    steep = locator().locate(frame, detections, CAMERA).fish[0]  # straight down, not refused
-    assert steep.vision_ok and np.allclose(steep.grasp_pose[:3, 2], (0, 0, -1))
+    # 27 deg: lying tilted, propped up: the cups lean onto it (up to raised_max_tilt_deg)
+    frame, detections = render([middle], slope=0.50)
+    steep = locator().locate(frame, detections, CAMERA).fish[0]
+    assert steep.vision_ok and steep.raised
+    assert math.degrees(math.acos(-steep.grasp_pose[2, 2])) == pytest.approx(26.6, abs=3.0)
+    steeper = locator(raised_max_tilt_deg=20.0).locate(frame, detections, CAMERA).fish[0]
+    assert steeper.vision_ok and np.allclose(steeper.grasp_pose[:3, 2], (0, 0, -1))  # past it
     # measured where the cups go; at the middle that is the slope itself (toward the narrower
     # head the cups' footprint also takes in the body's rounded sides)
     at_middle = locator(catfish=Catfish(balance_ahead_share=0.0))
     tilt = at_middle.locate(frame, detections, CAMERA).fish[0].surface_tilt
-    assert math.degrees(tilt) == pytest.approx(26.6, abs=1.0)
+    assert math.degrees(tilt) == pytest.approx(26.6, abs=1.5)
 
     # sloping down toward what the outline says is the head: the two disagree, so no guess
     frame, detections = render([middle], slope=-0.10)
@@ -733,3 +737,100 @@ def test_the_overlay_shows_the_cups_along_the_fish_and_the_arm_s_axes():
     axes = draw_axes(frame.color.copy(), frame, CAMERA, TABLE_Z)
     red = np.all(axes == (40, 40, 230), axis=2)
     assert red.any() and not np.array_equal(axes, frame.color)
+
+
+HIGH = pose_down((0.40, -0.10, 0.65), math.pi / 2)  # as the arm's observation pose
+
+
+def boxed_fish(slope: float = 0.4, floor: float = 0.05, thickness: float = 0.08):
+    """A Frame and the model's detection of a fish lying in a white-lined box whose floor is
+    `floor` above the table, its back rising `slope` per meter toward its head (propped up
+    at that end), the detection taking in the box's floor behind the tail (as the model did
+    on the real arm)."""
+    x, y, heading = 0.40, -0.10, ALONG_Y
+    toward = np.array([math.cos(heading), math.sin(heading)])
+    t_camera_base = np.linalg.inv(HIGH)
+    rows, columns = np.mgrid[0 : K.height, 0 : K.width]
+    pixels = np.column_stack([columns.ravel(), rows.ravel()])
+    on_table = pixels_on_plane(K, HIGH, pixels, TABLE_Z)[:, :2]
+    box = (np.abs((on_table - (x, y)) @ toward) < 0.42) & (
+        np.abs((on_table - (x, y)) @ np.array([-toward[1], toward[0]])) < 0.25
+    )
+    height = np.where(box, floor, TABLE_Z)
+    outline = fish_outline(x, y, heading)
+    middle_top = floor + thickness
+    edge = np.column_stack([outline, np.full(len(outline), floor + thickness / 2)])
+    mask = polygon_mask(K.project(to_frame(t_camera_base, edge)), (K.height, K.width)) > 0
+    on_top = pixels_on_plane(K, HIGH, pixels[mask.ravel()], middle_top)[:, :2]
+    tops = middle_top + slope * ((on_top - (x, y)) @ toward)
+    height = height.astype(np.float32)
+    height[mask.ravel()] = tops
+    depth = (HIGH[2, 3] - height).reshape(K.height, K.width).astype(np.float32)
+    color = np.full((K.height, K.width, 3), 230, np.uint8)  # white fish, white box
+    # the model's outline: the fish and the box's floor behind its tail
+    behind = box & ((on_table - (x, y)) @ toward < -0.15)
+    taken = (mask.ravel() | behind).reshape(K.height, K.width).astype(np.uint8)
+    contours, _ = cv2.findContours(taken, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    polygon = max(contours, key=cv2.contourArea)[:, 0, :].astype(float)
+    detection = Detection(0, 0.9, (*polygon.min(axis=0), *polygon.max(axis=0)), polygon)
+    return Frame(color, depth, K, 0.0, 0.0, 1), [detection], (x, y, toward)
+
+
+def test_a_fish_in_a_box_is_outlined_by_depth_and_measured_from_the_box_s_floor():
+    # On the arm the model's outline of a white fish in a white-lined box took in the box's
+    # floor, and the table measured around that outline was the floor: the run stopped
+    frame, detections, (x, y, toward) = boxed_fish()
+    steep = {"check_size": False}  # leaning up to raised_max_tilt_deg (40) in a box
+    fish = locator(**steep).locate(frame, detections, HIGH).fish[0]
+    assert fish.raised and not fish.table_measured and fish.vision_ok
+    # under its top by its body's thickness (the box's floor here), not the table
+    assert fish.table_z == pytest.approx(0.05, abs=0.01)
+    model_area = cv2.contourArea(detections[0].polygon.astype(np.float32))
+    assert cv2.contourArea(fish.mask_polygon.astype(np.float32)) < 0.8 * model_area
+    # where the fish really is (the model's outline put its middle back over the floor)
+    assert np.hypot(*(fish.middle[:2] - (x, y))) < 0.03
+    assert fish.thickness == pytest.approx(0.08 + 0.4 * ((fish.grasp_point[:2] - (x, y)) @ toward),
+                                           abs=0.01)  # fmt: skip
+    tilt = math.atan(0.4)  # the cups lean onto its back, past the table's 15 deg
+    assert fish.surface_tilt == pytest.approx(tilt, abs=math.radians(3))
+    assert -fish.grasp_pose[2, 2] == pytest.approx(math.cos(tilt), abs=0.03)
+    model = locator(depth_outline="off", **steep).locate(frame, detections, HIGH).fish[0]
+    assert not model.raised and np.hypot(*(model.middle[:2] - (x, y))) > 0.04
+
+    # On the table, with the model's outline right: the model's outline stays
+    flat, detections = render([(0.40, -0.10, ALONG_Y, 0.9)])
+    plain = locator().locate(flat, detections, CAMERA).fish[0]
+    assert not plain.raised and np.array_equal(plain.mask_polygon, detections[0].polygon)
+    with pytest.raises(ValueError, match="depth_outline"):
+        VisionSettings(depth_outline="sometimes")
+
+
+def test_a_fish_propped_on_a_block_is_told_from_the_block():
+    # Nothing about boxes: the fish lies with its tail on the table and its head propped up on
+    # a block, and the model's outline takes in the block
+    x, y, heading = 0.40, -0.10, ALONG_Y
+    toward = np.array([math.cos(heading), math.sin(heading)])
+    side = np.array([-toward[1], toward[0]])
+    t_camera_base = np.linalg.inv(HIGH)
+    rows, columns = np.mgrid[0 : K.height, 0 : K.width]
+    pixels = np.column_stack([columns.ravel(), rows.ravel()])
+    on_table = pixels_on_plane(K, HIGH, pixels, TABLE_Z)[:, :2] - (x, y)
+    block = (np.abs(on_table @ toward - 0.30) < 0.08) & (np.abs(on_table @ side) < 0.12)
+    height = np.where(block, 0.20, TABLE_Z).astype(np.float32)
+    outline = fish_outline(x, y, heading)
+    edge = np.column_stack([outline, np.full(len(outline), 0.15)])
+    mask = (polygon_mask(K.project(to_frame(t_camera_base, edge)), (K.height, K.width)) > 0).ravel()
+    on_top = pixels_on_plane(K, HIGH, pixels[mask], 0.15)[:, :2] - (x, y)
+    height[mask] = 0.15 + 0.4 * (on_top @ toward)  # tail 0.03 up, head 0.27 up: 22 deg
+    depth = (HIGH[2, 3] - height).reshape(K.height, K.width).astype(np.float32)
+    taken = (mask | block).reshape(K.height, K.width).astype(np.uint8)
+    contours, _ = cv2.findContours(taken, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    polygon = max(contours, key=cv2.contourArea)[:, 0, :].astype(float)
+    frame = Frame(np.full((K.height, K.width, 3), 200, np.uint8), depth, K, 0.0, 0.0, 1)
+    detection = Detection(0, 0.9, (*polygon.min(axis=0), *polygon.max(axis=0)), polygon)
+    fish = locator(check_size=False).locate(frame, [detection], HIGH).fish[0]
+    assert fish.raised and fish.vision_ok
+    assert np.hypot(*(fish.middle[:2] - (x, y))) < 0.03  # the block's not in it
+    assert fish.surface_tilt == pytest.approx(math.atan(0.4), abs=math.radians(3))
+    ends = [(fish.middle[:2] + d * toward - (x, y)) @ toward for d in fish.seen_span]
+    assert ends[0] < -0.26 and ends[1] < 0.32  # tail to head: not on along the block to 0.38
