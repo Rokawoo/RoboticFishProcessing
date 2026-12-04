@@ -753,6 +753,7 @@ def run_cycles(
     print(f"\nRunning ({mode}). Log: {log.folder}")
     stopped, failure = "", None
     started = time.monotonic()
+    console.on_line = log.note  # what the console says, in the run's folder
     try:
         cycle.run(max_cycles)
     except KeyboardInterrupt:
@@ -762,6 +763,10 @@ def run_cycles(
         stopped, failure = f"stopped by an error: {e!r}", e
         with contextlib.suppress(Exception):  # the error is what to show, not this one
             arm.stop()
+    finally:
+        console.on_line = None
+    if stopped:
+        log.note(stopped)
     elapsed = time.monotonic() - started
     report = cycle.report
     report.ended = stopped or report.ended

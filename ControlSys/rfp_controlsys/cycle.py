@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+import cv2
 import numpy as np
 from rfp_arm.grasp import (
     WRIST_MOVE,
@@ -82,6 +83,7 @@ LOOK_HEIGHT = 0.45
 LENS_WARNING_DEG = 2.0  # the camera's view this much wider or narrower than the setting: say so
 STILL_AIMED = 0.02  # m: a fish's estimated middle moved less, the next look aims the same
 CONFIRM_FRAMES = 10  # new frames looked at, the arm stopped, before a drop the camera saw stands
+HOLD_IMAGE_DEPTH_M = 0.6  # the hold check's saved frames: depth colored from 0 to this
 
 
 class RunStopped(Exception):
@@ -731,6 +733,21 @@ class PickPlaceCycle:
         self.console.show(image, [f"{len(fish_list.valid)} valid of {len(fish_list.fish)} fish"])
         return image
 
+    def _save_frame(self, name: str, frame: Frame) -> None:
+        """A frame of the hold check in the run log, its color beside its depth (near: warm,
+        no depth: black): what the camera saw when the hold was taken, and when it called the
+        fish gone. The real runs' drops left only "fish lost during 'carry'" to go by."""
+        if self.log is None or not self.settings.save_images or frame.depth is None:
+            return
+        h, w = frame.color.shape[:2]
+        depth = cv2.resize(frame.depth, (w, h), interpolation=cv2.INTER_NEAREST)
+        near = 1.0 - np.clip(depth / HOLD_IMAGE_DEPTH_M, 0.0, 1.0)
+        colored = cv2.applyColorMap((near * 255).astype(np.uint8), cv2.COLORMAP_TURBO)
+        colored[depth <= 0] = 0
+        image = np.hstack([frame.color, colored])
+        image = cv2.resize(image, (w, h // 2), interpolation=cv2.INTER_AREA)
+        self.log.image(f"cycle_{self.report.cycles:03d}_{name}", image)
+
     def _why(self) -> str:
         """Why the fish seen can't be picked, for an alert (CS-73)."""
         reasons = []
@@ -1090,12 +1107,15 @@ class _VisionHold:
         table = float(camera[2, 3] - cycle.workcell.table_z)  # the camera looks about down
         self.last = ""
         try:
-            cues = cycle.vision.hold.start(cycle.vision.frame(), table_distance=table)
+            frame = cycle.vision.frame()
+            cues = cycle.vision.hold.start(frame, table_distance=table)
         except CameraError:
-            cues = []
+            frame, cues = None, []
         cycle.console.info(
             f"vision hold check: {' + '.join(cues)}" if cues else "vision hold check: no cue here"
         )
+        if frame is not None:
+            cycle._save_frame("hold", frame)
         return bool(cues)
 
     def lost(self) -> bool:
@@ -1109,6 +1129,7 @@ class _VisionHold:
         if status.dropped:
             self.last = str(status)
             cycle.console.info(f"vision: the fish is gone ({status})")
+            cycle._save_frame("lost", frame)
         return status.dropped
 
     def confirm(self) -> bool:

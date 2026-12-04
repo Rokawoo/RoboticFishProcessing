@@ -2,6 +2,7 @@
 the selector rules, every failure response of Table CS-1, the log and the script's checks."""
 
 import csv
+import dataclasses
 import json
 import math
 import sys
@@ -360,6 +361,45 @@ def test_a_drop_the_camera_alone_saw_is_looked_at_again_before_the_vacuum_goes_o
     report = rig.run(max_cycles=1)
     assert report.successes == 1 and report.failures == {} and rig.operator.alerts == []
     assert any("on the cups after all" in str(s) for s in rig.operator.states)
+
+
+def test_the_hold_check_s_frames_and_numbers_are_kept_with_the_run(tmp_path):
+    """The real runs' drops left only "fish lost during 'carry'" to go by: the frames the hold
+    was taken from and called gone on, and the check's verdict, are kept now."""
+
+    class Blind(TableGripper):
+        has_switch = False
+
+    log = RunLog({"mode": "test"}, tmp_path)
+    rig = Rig(A, vision_hold=True, log=log)
+    rig.gripper = rig.cycle.gripper = Blind(rig.table, rig.arm)
+    plain, depth = rig.table.frame, np.full((180, 320), 0.3, np.float32)
+    rig.table.frame = lambda: dataclasses.replace(plain(), depth=depth)
+    rig.table.hold.lost_at = 6
+    report = rig.run(max_cycles=1)
+    log.close(report.as_record())
+    assert report.failures == {"E_DROP": 1}
+    assert (log.folder / "cycle_001_hold.jpg").is_file()
+    assert (log.folder / "cycle_001_lost.jpg").is_file()
+    with open(log.folder / "cycles.csv", newline="", encoding="utf-8") as f:
+        assert "(vision: not seen)" in next(csv.DictReader(f))["detail"]
+
+
+def test_what_the_console_says_is_kept_in_the_run_s_folder(tmp_path, capsys):
+    log = RunLog({"mode": "test"}, tmp_path)
+    console = Console(window=False, interactive=False)
+    console.on_line = log.note
+    console.state("carrying", "carry")
+    console.info("vision: the fish is gone (not seen (close surface 12%))")
+    assert console.alert("The fish was dropped.") is False  # nobody to answer: stop
+    lines = (log.folder / "console.log").read_text(encoding="utf-8").splitlines()
+    assert [line.split(" ", 1)[1] for line in lines] == [
+        "[carrying] carry",
+        "   vision: the fish is gone (not seen (close surface 12%))",
+        "⚠️  The fish was dropped.",
+        "   Nobody at the terminal to acknowledge it: stopping the run.",
+    ]
+    assert "close surface 12%" in capsys.readouterr().out  # printed all the same
 
 
 def test_arm_faults_stop_the_run_until_the_operator_resets():

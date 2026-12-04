@@ -39,24 +39,31 @@ class Console:
         self._shown = False
         self.on_state = None  # called with each new state line (the 3D viewer shows it)
         self.on_show = None  # called every time an image is shown (the 3D twin follows the arm)
+        self.on_line = None  # called with every line printed (the run log's console.log)
 
     # -- terminal --------------------------------------------------------------
     def state(self, state: str, detail: str = "") -> None:
         """A system state of CS-72, printed when it changes."""
         if (state, detail) != (self._state, self._detail):
             self._state, self._detail = state, detail
-            print(f"[{state}] {detail}".rstrip())
+            self._print(f"[{state}] {detail}".rstrip())
             if self.on_state is not None:
                 self.on_state(f"{state}  {detail}".rstrip())
 
     def info(self, text: str) -> None:
-        print(f"   {text}")
+        self._print(f"   {text}")
+
+    def _print(self, line: str) -> None:
+        print(line)
+        if self.on_line is not None:
+            self.on_line(line)
 
     def alert(self, message: str) -> bool:
         """An alert that stays until the operator answers. True: resume; False: stop the run."""
-        print(f"\n⚠️  {message}")
+        print()
+        self._print(f"⚠️  {message}")
         if not self.interactive:
-            print("   Nobody at the terminal to acknowledge it: stopping the run.")
+            self._print("   Nobody at the terminal to acknowledge it: stopping the run.")
             return False
         answer = ask("   Enter: resume    q + Enter: stop the run  > ")
         return answer is not None and answer not in ("q", "quit", "stop")

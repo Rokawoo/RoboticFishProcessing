@@ -1,6 +1,7 @@
 """
 The log of a run (CS-80, SY-23): one folder per run in ControlSys/runs/ (git-ignored) with
-one CSV row per cycle, the annotated observation image of each cycle, and a run report.
+one CSV row per cycle, the annotated observation image of each cycle, what the console said
+(console.log), and a run report.
 """
 
 import csv
@@ -41,6 +42,13 @@ class RunLog:
         if self._writer is not None:
             self._writer.writerow(dict(row, run_id=self.run_id))
             self._file.flush()  # the rows survive a crash or a kill
+
+    def note(self, line: str) -> None:
+        """A console line, timed, to console.log: the real runs' drops left only "fish lost
+        during 'carry'" in the CSV, the hold check's numbers having gone to the terminal."""
+        if self.folder is not None:
+            with open(self.folder / "console.log", "a", encoding="utf-8") as log:
+                log.write(f"{time.strftime('%H:%M:%S')} {line}\n")
 
     def image(self, name: str, image: np.ndarray) -> None:
         if self.folder is not None:
