@@ -21,6 +21,7 @@ workcell:
     serial_port: /dev/ttyACM0   # Windows: COM3, ...
     http_host: ""               # the valve board over Wi-Fi; 192.168.4.1 on its own network
   motion:                       # slow for the first runs on the real arm
+    speed_scale: 1.2            # every speed below times this: 1.5 faster, 0.5 slower
     tcp_speed_max: 0.10         # m/s, the limit for every move
     approach_speed: 0.03        # m/s down over the fish (onto it, if the arm can't feel)
     carry_speed: 0.08           # m/s with a fish

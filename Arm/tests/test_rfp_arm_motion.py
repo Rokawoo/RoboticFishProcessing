@@ -1330,3 +1330,21 @@ def test_looking_at_the_valve_does_not_switch_it_and_late_answers_are_skipped():
     valve = SerialValve("COM7", open_port=lambda *a: stale)
     stale.lines.append("OK ON")  # a late answer to some earlier command
     assert valve.off() is False and not stale.valve  # this command's own answer is read
+
+
+def test_one_speed_scale_sets_every_speed():
+    def cell(**motion):
+        data = workcell_data()
+        data["motion"].update(motion)
+        return workcell_from_mapping(data)
+
+    base = cell(ptp_velocity_scale=0.4, ptp_acceleration_scale=0.8).motion
+    fast = cell(ptp_velocity_scale=0.4, ptp_acceleration_scale=0.8, speed_scale=1.5).motion
+    for name in ("tcp_speed_max", "approach_speed", "carry_speed", "free_speed"):
+        assert getattr(fast, name) == pytest.approx(1.5 * getattr(base, name))
+    assert fast.ptp_velocity_scale == pytest.approx(0.6)
+    assert fast.ptp_acceleration_scale == 1.0  # a share of the joint limits: at most all
+    assert fast.speed_scale == 1.0 and fast.scaled() == fast  # applied once
+    assert cell(speed_scale=0.5).motion.free_speed == pytest.approx(0.5 * base.free_speed)
+    with pytest.raises(ValueError, match="speed_scale"):
+        cell(speed_scale=0.0)

@@ -186,6 +186,25 @@ class MotionLimits:
     # Lift, carry and lower as one trajectory, each corner rounded by up to this (m), where
     # the arm can plan that (MoveIt with Pilz's sequence service); 0: a stop at each corner
     blend_radius: float = 0.05
+    # Every speed above (tcp_speed_max, approach, carry and free speeds) and the ptp scales
+    # (at most 1) times this, at load: 1.5 runs half as fast again, 0.5 half as fast
+    speed_scale: float = 1.0
+
+    def scaled(self) -> "MotionLimits":
+        """A copy with speed_scale applied (and set to 1: applying it again changes nothing)."""
+        k = self.speed_scale
+        if k <= 0:
+            raise WorkcellError("motion.speed_scale must be above 0")
+        return dataclasses.replace(
+            self,
+            tcp_speed_max=self.tcp_speed_max * k,
+            approach_speed=self.approach_speed * k,
+            carry_speed=self.carry_speed * k,
+            free_speed=self.free_speed * k,
+            ptp_velocity_scale=min(self.ptp_velocity_scale * k, 1.0),
+            ptp_acceleration_scale=min(self.ptp_acceleration_scale * k, 1.0),
+            speed_scale=1.0,
+        )
 
 
 @dataclass
@@ -499,7 +518,7 @@ def workcell_from_mapping(data: dict) -> Workcell:
         placement_heading=math.radians(float(placement.get("heading_deg", HEADING_DEG))) + yaw,
         slots=[tuple(float(v) for v in turn_xy(slot, yaw)) for slot in placement["slots"]],
         cell_yaw=yaw,
-        motion=_settings(MotionLimits, data.get("motion"), "motion"),
+        motion=_settings(MotionLimits, data.get("motion"), "motion").scaled(),
         grasp=_settings(GraspSettings, data.get("grasp"), "grasp"),
         gripper=_settings(GripperSettings, data.get("gripper"), "gripper"),
         collision=load_collision_model(DEFAULT_FILE.parent / model) if model else None,
