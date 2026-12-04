@@ -564,16 +564,18 @@ class PickPlaceCycle:
         camera = fish_list.camera_pose
         expected = self._expected_length()
         under_arm = self._under_arm(float(camera[2, 3]))
-        seen, unmatched = [], []
+        seen, unmatched, beyond = [], [], []
         for fish in fish_list.fish:
             guess = fish.estimate(expected)
             if guess is None:
                 continue
+            whole = "out_of_frame" not in fish.failures
             if not self.workcell.pick_area.contains(guess[0], -PICK_AREA_SLACK):
+                if not whole:  # its middle only guessed from the end that shows
+                    beyond.append(guess[0])
                 continue  # placed fish at the frame's edge, or one lying beyond (SY-22)
             if under_arm is not None and under_arm(guess[0]):
                 continue  # the arm's own body (the detector took its shoulder for a fish)
-            whole = "out_of_frame" not in fish.failures
             sighting = self._sighting_near(guess[0], whole, seen)
             if sighting is None:
                 unmatched.append((fish, guess, whole))
@@ -590,8 +592,14 @@ class PickPlaceCycle:
             self._update(sighting, fish, guess, whole)
             seen.append(sighting)
         for sighting in list(self.sightings):
-            if sighting not in seen and _in_view(sighting.xy, self.workcell, frame, camera):
-                self.sightings.remove(sighting)  # where it was is in view: it's gone
+            if sighting in seen or not _in_view(sighting.xy, self.workcell, frame, camera):
+                continue
+            if any(np.linalg.norm(xy - sighting.xy) <= FOCUS_MATCH for xy in beyond):
+                # Seen cut off from here, its middle guessed past the pick area (from the
+                # search's height a fish at its far corner showed 0.23 m of itself, guessed
+                # 0.22 m out): forgotten, the run ended "pick area clear" with it still there
+                continue
+            self.sightings.remove(sighting)  # where it was is in view: it's gone
 
     def _plan_problem(self, plan) -> str | None:
         """What keeps the arm from going through a grasp plan from where it is (IK and the

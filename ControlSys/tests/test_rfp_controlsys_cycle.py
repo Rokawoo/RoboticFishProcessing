@@ -540,6 +540,30 @@ def test_a_fish_cut_off_is_looked_at_from_higher_until_it_is_seen_whole():
     assert "geometry_out_of_range" in report.ended  # why, as the look that saw all of it says
 
 
+def test_a_fish_cut_off_from_the_search_s_height_is_not_forgotten():
+    """Cut off in every look, its middle guessed in the pick area at first, then (from the
+    search's height) past its edge: the sighting was forgotten as gone, and the run ended
+    "pick area clear" with the fish still there (the benchmark: 3 of 40 fish, nobody told)."""
+    searches = []
+
+    class FarEdge(Table):
+        def observe(self, t_base_camera, on_frame=None, frames=None):
+            observation = super().observe(t_base_camera, on_frame, frames)
+            if frames is not None:  # a search's quick look
+                searches.append(1)
+            guess = A if len(searches) <= 1 or frames is None else (0.08, A[1])  # 0.22 m out
+            for f in observation.fish_list.fish:
+                f.failures, f.failure_code = ("out_of_frame",), "out_of_frame"
+                f.seen_at = (*guess, 0.0)
+            return observation
+
+    rig = Rig((*A, {"code": "out_of_frame"}))
+    rig.table.__class__ = FarEdge
+    report = rig.run()
+    assert len(searches) > 1 and report.ended != "pick area clear"
+    assert "none can be picked" in report.ended and "out_of_frame" in report.ended
+
+
 class Turned(Table):
     """A camera turned 90 deg on its mount that the workcell doesn't know of: each fish is
     seen turned about the camera."""
