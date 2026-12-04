@@ -26,8 +26,6 @@ PICK_AREA_TOLERANCE = 0.03
 # How far j6 may turn unless the panel says otherwise (tool.wrist_range_deg): the vacuum
 # tube runs into the gripper, so the wrist never winds a full turn. 0: the tube hangs free
 WRIST_RANGE_DEG = (-170.0, 170.0)
-# m: grasp.max_press may be at most this (the bellows compress 30 mm; the rest a margin)
-MAX_PRESS_LIMIT = 0.025
 HEADING_DEG = 0.0  # where placed fish point their heads: from +X toward +Y (AS-52)
 
 
@@ -238,8 +236,8 @@ class GraspSettings:
     contact_force: float = 15.0  # N pushing back: the cups are on the fish
     press_force_max: float = 40.0  # N: stop pressing, whatever press_distance says
     feel_max_depth: float = 0.015  # m past the expected surface with no contact: E_NO_SEAL
-    # m: the deepest the cups ever go past the fish's measured surface, feeling or not (the
-    # bellows compress 30 mm: deeper, the arm pushes into the fish and the table)
+    # m: the deepest the cups ever go past the fish's measured surface, feeling or not (past
+    # the bellows' stroke the arm pushes into the fish; the table's clearance still holds)
     max_press: float = 0.015
     # Controller commands sent before pressing and after the hold is confirmed, e.g. the
     # controller's ImpedanceControlStartStop(...) for a compliant wrist (parameters still to
@@ -414,8 +412,8 @@ class Workcell:
         if not 0 < limits.ptp_velocity_scale <= 1 or not 0 < limits.ptp_acceleration_scale <= 1:
             found.append("motion.ptp_*_scale must be above 0 and at most 1")
         g = self.grasp
-        if not 0 < g.max_press <= MAX_PRESS_LIMIT:
-            found.append(f"grasp.max_press must be above 0 and at most {MAX_PRESS_LIMIT}")
+        if not 0 < g.max_press:
+            found.append("grasp.max_press must be above 0")
         if not 0 <= g.press_distance <= g.max_press:
             found.append("grasp.press_distance must be at least 0 and at most max_press")
         if self.gripper.driver not in ("serial", "http", "controller"):

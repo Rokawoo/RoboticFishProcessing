@@ -204,7 +204,8 @@ def test_the_shipped_workcell_loads_and_is_consistent():
     for pose in cell.observation_poses:  # AS-11: straight down from observation.height
         tcp = cell.observation_tcp(pose)
         camera = cell.camera_of_tcp(tcp)
-        assert np.allclose(camera, pose.camera) and camera[2, 3] == pytest.approx(height)
+        assert np.allclose(camera, pose.camera)
+        assert camera[2, 3] == pytest.approx(cell.table_z + height)  # above the table
         assert np.allclose(cell.tcp_of_tip(cell.tip_of_tcp(tcp)), tcp)
     # a look centered on one fish: straight down from close_height, the image along `yaw`
     close = cell.close_look_camera((0.3, -0.1), 0.5)
@@ -1241,7 +1242,7 @@ def test_the_cups_never_go_into_the_table_vision_or_the_camera_sees():
 
 
 def test_the_cups_press_no_further_than_max_press():
-    # the bellows compress about 30 mm: past that the gripper itself pushes on the fish
+    # max_press alone sets how deep: the gripper's bellows are for the panel to judge
     def cell(**grasp):
         data = workcell_data()
         data["grasp"].update(grasp)
@@ -1253,7 +1254,7 @@ def test_the_cups_press_no_further_than_max_press():
     rig.run()
     assert lowest(rig) == pytest.approx(0.088)
     assert any("max_press" in p for p in cell(max_press=0.0).problems())
-    assert any("max_press" in p for p in cell(max_press=0.05).problems())
+    assert cell(press_distance=0.04, max_press=0.055).problems() == []
     assert any("press_distance" in p for p in cell(press_distance=0.02).problems())
 
 

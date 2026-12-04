@@ -4,6 +4,7 @@ what the arm reaches and the camera sees, and saved (pick_place.py --mode setup'
 
 import copy
 import math
+import re
 import shutil
 
 import pytest
@@ -44,7 +45,8 @@ VIEW = CameraView(87.0, 1280, 720)
 def files(tmp_path):
     workcell, panel = tmp_path / "workcell.yaml", tmp_path / "control_panel.yaml"
     shutil.copy(DEFAULT_FILE, workcell)
-    shutil.copy(PANEL_FILE, panel)
+    text = PANEL_FILE.read_text(encoding="utf-8")  # unverified whatever the shipped panel says
+    panel.write_text(re.sub(r"(?m)^(\s*verified:) *true", r"\1 false", text), encoding="utf-8")
     return workcell, panel
 
 

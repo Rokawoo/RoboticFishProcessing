@@ -43,16 +43,19 @@ TEST_CAMERA = {
     "calibration_version": "nominal-0",
 }
 TEST_LOOK_HEIGHT = 0.45
+TEST_TABLE_Z = 0.0  # the shipped table.z is the real cell's, from its touch-off
 
 
 def use_test_camera(workcell_file: Path) -> None:
-    """Writes TEST_CAMERA and TEST_LOOK_HEIGHT into a copy of the shipped workcell file."""
+    """Writes TEST_CAMERA, TEST_LOOK_HEIGHT and TEST_TABLE_Z into a copy of the shipped
+    workcell file."""
     text = workcell_file.read_text(encoding="utf-8")
     mount = TEST_CAMERA["mount"]
     for key, value in (
         ("mount", f"{{xyz: {mount['xyz']}, rpy_deg: {mount['rpy_deg']}}}"),
         ("calibrated", "false"),
         ("height", str(TEST_LOOK_HEIGHT)),
+        ("z", str(TEST_TABLE_Z)),
     ):
         text, count = re.subn(rf"(?m)^  {key}: [^#\n]*", f"  {key}: {value}  ", text)
         assert count == 1, key
@@ -65,13 +68,14 @@ def frozen_layout() -> Layout:
 
 
 def workcell_data() -> dict:
-    """The mapping of Arm/configs/workcell.yaml with the tests' layout, camera mount and look
-    height, to change and load."""
+    """The mapping of Arm/configs/workcell.yaml with the tests' layout, camera mount, look
+    height and table, to change and load."""
     data = yaml.safe_load(DEFAULT_FILE.read_text(encoding="utf-8"))
     for section in ("motion", "grasp", "gripper"):  # the defaults, to change in a test
         data.setdefault(section, {})
     data["camera"].update(copy.deepcopy(TEST_CAMERA))
     data["observation"]["height"] = TEST_LOOK_HEIGHT
+    data["table"]["z"] = TEST_TABLE_Z
     return with_layout(data, TEST_LAYOUT)
 
 
