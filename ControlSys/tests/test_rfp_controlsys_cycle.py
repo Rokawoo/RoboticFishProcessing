@@ -1069,3 +1069,34 @@ def test_the_taught_pickup_demo_plays_on_the_simulated_arm(tmp_path):
         file.write_text(text)
         with pytest.raises(demos.DemoError, match=problem):
             demos.load_demo(file)
+
+
+def test_a_stop_turns_off_a_vacuum_left_on_without_a_confirmed_hold(monkeypatch, capsys):
+    # Ctrl+C while the cups were on the fish, no hold confirmed: the run said nothing and the
+    # vacuum stayed on until the program was started again
+    import types
+
+    from rfp_controlsys import cycle as cycle_module
+
+    released = []
+
+    class LeftOn(SimGripper):
+        def vacuum_is_on(self):
+            return not released
+
+    def stopped(self, max_cycles=None):
+        self.sequence = types.SimpleNamespace(holding=False, let_go=lambda: released.append(1))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cycle_module.PickPlaceCycle, "run", stopped)
+    monkeypatch.setattr(pick_place, "RunLog", lambda info: RunLog(info, root=None))
+    monkeypatch.setattr(pick_place, "ask", lambda prompt: "y")
+    vision = types.SimpleNamespace(
+        camera=types.SimpleNamespace(name="test"), detector=types.SimpleNamespace(version="t")
+    )
+    pick_place.run_cycles(
+        "run", SimArm(CELL), LeftOn(), vision, CELL, ControlSettings(),
+        Console(window=False, interactive=True), 1,
+    )  # fmt: skip
+    out = capsys.readouterr().out
+    assert "vacuum is still on" in out and released == [1] and "vacuum off" in out

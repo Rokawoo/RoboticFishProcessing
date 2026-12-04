@@ -116,6 +116,15 @@ class ValveGripper:
     def state(self) -> GripperState:
         return GripperState.NO_SEAL if self._vacuum else GripperState.VACUUM_OFF
 
+    def vacuum_is_on(self) -> bool:
+        """Asks the board: a stop (Ctrl+C) between a command and its answer leaves state()
+        saying what was last confirmed, not what the valve does."""
+        try:
+            self._vacuum = self._valve.is_on() != self._inverted
+        except ValveError as e:
+            raise ArmError(E_COMM, str(e)) from None
+        return self._vacuum
+
     def pulse(self, milliseconds: int) -> None:
         """Bench use: the valve on for a time; the board switches it back by itself."""
         try:

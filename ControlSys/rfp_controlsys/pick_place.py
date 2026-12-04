@@ -773,10 +773,19 @@ def run_cycles(
         print(f"   skipped fish at {where} (attempt limit, CS-62)")
     print(f"   {pace(report.successes, elapsed)}")
     print(f"   log: {log.folder}")
-    if cycle.sequence is not None and cycle.sequence.holding:
-        print("⚠️  The vacuum is still on: a fish may be on the gripper.")
+    holding = cycle.sequence is not None and cycle.sequence.holding
+    if holding or vacuum_still_on(gripper):
+        print("⚠️  The vacuum is still on" + (": a fish may be on the gripper." if holding else "."))
         if console.interactive and ask("   Turn the vacuum off now? [y/N] ") == "y":
-            cycle.sequence.let_go()
+            try:
+                if cycle.sequence is not None:
+                    cycle.sequence.let_go()
+                else:
+                    gripper.release()
+                still = vacuum_still_on(gripper)
+                print("   ⚠️  the vacuum still reads on" if still else "   ✅ vacuum off")
+            except ArmError as e:
+                print(f"   ❌ {e}: python Arm/scripts/gripper_bench.py off")
         else:
             print("   Turn it off with: python Arm/scripts/gripper_bench.py off")
     if failure is not None:
@@ -787,6 +796,17 @@ def run_cycles(
         print("Next: --mode check on the real arm, then --mode dry-run --step")
     elif mode == "dry-run":
         print("Next: --mode run, once the dry run looks right (SF-43)")
+
+
+def vacuum_still_on(gripper) -> bool:
+    """Whether the vacuum is on now: the valve board asked where there is one; can't tell
+    (the board doesn't answer): True, so the operator is asked."""
+    try:
+        if hasattr(gripper, "vacuum_is_on"):
+            return gripper.vacuum_is_on()
+        return gripper.state() != GripperState.VACUUM_OFF
+    except ArmError:
+        return True
 
 
 def main() -> None:

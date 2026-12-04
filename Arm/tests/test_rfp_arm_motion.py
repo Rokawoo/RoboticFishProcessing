@@ -492,6 +492,10 @@ def test_valve_gripper_turns_the_vacuum_off_first_and_cannot_feel_a_hold():
     assert board.valve and gripper.state() == GripperState.NO_SEAL
     gripper.release()
     assert not board.valve and gripper.state() == GripperState.VACUUM_OFF
+    board.valve = True  # switched on, the answer lost to a Ctrl+C: state() can't know
+    assert gripper.state() == GripperState.VACUUM_OFF and gripper.vacuum_is_on()
+    assert gripper.state() == GripperState.NO_SEAL  # asked: as the board says
+    gripper.release()
     gripper.pulse(300)
     assert board.received[-1] == "PULSE 300"
     board.unplugged = True
