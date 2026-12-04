@@ -1,8 +1,9 @@
 """
 The benchmark: the real cycle in the virtual cell over seeded scenes, scored against the
 simulator's truth. Per fish: where it ended up, its distance from its slot, its heading
-error, where the cups took it against its true center of mass. Per scene: how the run ended,
-failures, looks, wrist travel, simulated time.
+error, where the cups took it against its true center of mass, the height vision put them
+at against the fish's true surface. Per scene: how the run ended, failures, looks, wrist
+travel, simulated time.
 """
 
 import math
@@ -183,12 +184,13 @@ def run_scene(bench: Bench, seed: int) -> list[dict]:
 
 
 def _first_grasps(rows: list[dict], start: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-    """The grasp point of each fish's first attempt, while it still lay where it started."""
+    """The grasp point (x, y, z) of each fish's first attempt, while it still lay where it
+    started."""
     found: dict[str, np.ndarray] = {}
     for row in rows:
-        point = np.array([row["grasp_x_mm"], row["grasp_y_mm"]]) / 1000.0
-        name, pose = min(start.items(), key=lambda kv: np.linalg.norm(kv[1][:2, 3] - point))
-        if name not in found and np.linalg.norm(pose[:2, 3] - point) <= NEAR_FISH:
+        point = np.array([row["grasp_x_mm"], row["grasp_y_mm"], row["grasp_z_mm"]]) / 1000.0
+        name, pose = min(start.items(), key=lambda kv: np.linalg.norm(kv[1][:2, 3] - point[:2]))
+        if name not in found and np.linalg.norm(pose[:2, 3] - point[:2]) <= NEAR_FISH:
             found[name] = point
     return found
 
@@ -213,13 +215,16 @@ def _score_fish(fish, start: np.ndarray, grasp: np.ndarray | None, cell: Workcel
         )
     if grasp is not None:  # in the fish's own frame: x toward the head
         to_fish = invert(start)
-        local = to_fish[:2, :2] @ grasp + to_fish[:2, 3]
+        local = to_fish[:2, :2] @ grasp[:2] + to_fish[:2, 3]
         com = fish.model.center_of_mass
         row.update(
             grasp_from_middle_mm=round(float(local[0]) * 1000, 1),
             grasp_from_com_mm=round(float(local[0] - com[0]) * 1000, 1),
             grasp_across_mm=round(float(local[1] - com[1]) * 1000, 1),
         )
+        top = fish.top_at(grasp[:2], start)  # the true surface under the cups' middle
+        if top is not None:  # +: vision put it higher (the cups press in less)
+            row["grasp_height_mm"] = round((float(grasp[2]) - top) * 1000, 1)
     return row
 
 
@@ -258,6 +263,7 @@ def summarize(rows: list[dict]) -> dict:
         "heading_error_deg": stats("heading_error_deg"),
         "grasp_from_com_mm": stats("grasp_from_com_mm"),
         "grasp_from_com_signed_mm": stats("grasp_from_com_mm", absolute=False),
+        "grasp_height_mm": stats("grasp_height_mm", absolute=False),
         "failures": dict(failures),
         "ended": dict(Counter(_reason(s["ended"]) for s in scenes)),
         "looks_per_fish": round(sum(s["looks"] for s in scenes) / fish, 2) if fish else 0.0,
@@ -318,6 +324,8 @@ def report_lines(summary: dict, baseline: dict | None = None) -> list[str]:
         f"heading error:      {spread('heading_error_deg', 'deg')}",
         "cups from the true center of mass, along the body (+: toward the head):",
         f"                    {spread('grasp_from_com_signed_mm', 'mm')}",
+        "the fish's top under the cups as vision measured it, against the true (+: higher):",
+        f"                    {spread('grasp_height_mm', 'mm')}",
         f"failures:           {f['failures'] or 'none'}",
         f"scenes ended:       {f['ended']}",
         f"looks per fish:     {num('looks_per_fish')}",

@@ -40,7 +40,19 @@ class Fish:
         """Distance from `start` (in {B}) to where the segment first meets the fish."""
         if self.taken_from is not None:
             return None
-        to_fish = invert(self.pose)
+        return self._hit(start, end, self.pose)
+
+    def top_at(self, xy, pose: np.ndarray | None = None) -> float | None:
+        """z in {B} where a vertical line at `xy` first meets the fish from above, lying at
+        `pose` (default: where it lies). None: the line misses it."""
+        pose = self.pose if pose is None else pose
+        high = float(pose[2, 3]) + 1.0
+        start, end = np.array([xy[0], xy[1], high]), np.array([xy[0], xy[1], high - 2.0])
+        distance = self._hit(start, end, pose)
+        return None if distance is None else high - distance
+
+    def _hit(self, start: np.ndarray, end: np.ndarray, pose: np.ndarray) -> float | None:
+        to_fish = invert(pose)
         a, b = (to_frame(to_fish, p)[0] for p in (start, end))
         points = vtk.vtkPoints()
         if (
