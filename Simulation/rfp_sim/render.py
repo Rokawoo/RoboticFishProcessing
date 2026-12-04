@@ -35,6 +35,7 @@ CAMERA_BODY_M = 0.06  # the camera's own view leaves out the gripper this close 
 # (the robot PC's mount, z 0.143, is 20 mm behind the CAD model's glass): it then saw only the
 # housing, and vision no depth on any fish. The D405 measures nothing nearer than 7 cm.
 NEAR_CLIP_M = 0.05
+NATIVE_WIDTH = 1280  # px: the D405's own depth image, which its noise is figured at
 TUBE_START_Z = 0.17  # tip link z where the vacuum tube leaves the gripper's plate
 TABLE_THICKNESS = 0.04
 FLOOR_DROP = 0.75  # m from the table top to the floor
@@ -231,6 +232,30 @@ class VirtualCamera:
     def reseed(self, seed: int) -> None:
         """Restart the depth noise: the same seed, the same noise from here on."""
         self._rng = np.random.default_rng(seed)
+        self._still: tuple[np.ndarray, np.ndarray] | None = None  # (camera pose, its noise)
+
+    def _noise(self, shape: tuple[int, int]) -> np.ndarray | None:
+        """Depth noise in units of its RMS (depth_subpixel_px and the distance scale it): the
+        share depth_noise_still_share of its variance the same as the last frame's while the
+        camera hasn't moved, the rest new. None: no noise."""
+        s = self.world.settings
+        if s.depth_subpixel_px <= 0:
+            return None
+        pose = self.world.camera_pose()
+        kept = self._still
+        if kept is None or kept[1].shape != shape or not np.allclose(pose, kept[0], atol=1e-6):
+            self._still = (pose.copy(), self._field(shape))
+        still = min(max(s.depth_noise_still_share, 0.0), 1.0)
+        return math.sqrt(still) * self._still[1] + math.sqrt(1 - still) * self._field(shape)
+
+    def _field(self, shape: tuple[int, int]) -> np.ndarray:
+        """Gaussian noise smoothed over depth_noise_spread_px, RMS 1."""
+        field = self._rng.standard_normal(shape, dtype=np.float32)
+        spread = self.world.settings.depth_noise_spread_px * shape[1] / NATIVE_WIDTH
+        if spread > 0.3:
+            field = cv2.GaussianBlur(field, (0, 0), spread)
+            field /= max(float(field.std()), 1e-9)
+        return field
 
     def _aim(self) -> None:
         pose = self.world.camera_pose()  # optical frame: z out of the lens, x right, y down
@@ -253,8 +278,11 @@ class VirtualCamera:
             size = 2 * s.depth_edge_holes_px + 1
             holes = cv2.dilate((steps > 0.04).astype(np.uint8), np.ones((size, size), np.uint8))
             depth[holes > 0] = 0.0  # > 0.04: a step of more than about 1 cm between pixels
-        if s.depth_noise_m > 0:
-            depth += self._rng.normal(0, s.depth_noise_m, depth.shape).astype(np.float32)
+        noise = self._noise(depth.shape)
+        if noise is not None:
+            native_fx = self.intrinsics.fx * NATIVE_WIDTH / self.intrinsics.width
+            scale = s.depth_subpixel_px / (native_fx * s.depth_baseline_m)  # 1/m
+            depth += noise * (depth * depth * scale)
         low, high = s.depth_range_m
         depth[(depth < low) | (depth > high)] = 0.0  # no measurement, as on the D405
         if self.labels:

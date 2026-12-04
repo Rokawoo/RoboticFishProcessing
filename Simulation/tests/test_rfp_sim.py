@@ -799,6 +799,55 @@ def test_the_drawn_gripper_matches_the_settings():
     assert not in_view.any()  # the cups stay just outside the image (33 deg off the axis)
 
 
+def test_the_camera_s_depth_noise_is_a_stereo_camera_s():
+    """It grows with the square of the distance (Intel's RMS error at the D405's own 1280 px,
+    whatever the image's size), neighboring pixels err together, and part of it stays from
+    frame to frame while the camera is still: only the rest averages out over a look."""
+    lens = VisionSettings(width=640, height=360).lens()
+    world = world_with_fish(lens=lens)
+    camera = VirtualCamera(world, {})
+    s = world.settings
+    try:
+        fish = world.fish[0]
+        pose = min(
+            CELL.observation_poses, key=lambda p: np.linalg.norm(p.camera[:2, 3] - fish.pose[:2, 3])
+        )
+        world.set_joints(world.chain.ik(CELL.tip_of_tcp(CELL.observation_tcp(pose)), world.joints))
+        subpixel, s.depth_subpixel_px = s.depth_subpixel_px, 0.0
+        clean = camera.read().depth
+        s.depth_subpixel_px = subpixel
+        first, second = camera.read().depth, camera.read().depth
+        seen = (clean > 0) & (first > 0) & (second > 0)
+        a, b = (first - clean)[seen], (second - clean)[seen]
+        native_fx = lens.fx * 1280 / lens.width
+        unit = subpixel / (native_fx * s.depth_baseline_m)  # RMS per m^2 of distance
+        z = clean[seen]
+        assert np.sqrt(np.mean((a / z**2) ** 2)) == pytest.approx(unit, rel=0.1)
+        table = z > np.median(z) - 0.01
+        near = z < z[table].mean() - 0.05  # the fish's top
+        ratio = np.sqrt(np.mean(a[near] ** 2) / np.mean(a[table] ** 2))
+        assert ratio == pytest.approx((z[near] ** 2).mean() / (z[table] ** 2).mean(), rel=0.15)
+        assert np.corrcoef(a, b)[0, 1] == pytest.approx(s.depth_noise_still_share, abs=0.05)
+        noise = np.where(seen, first - clean, 0.0)
+        right = seen[:, :-1] & seen[:, 1:]
+        assert np.corrcoef(noise[:, :-1][right], noise[:, 1:][right])[0, 1] > 0.7  # together
+        moved = world.joints.copy()
+        moved[0] += 0.01
+        world.set_joints(moved)
+        s.depth_subpixel_px = 0.0
+        clean_moved = camera.read().depth
+        s.depth_subpixel_px = subpixel
+        after = camera.read().depth  # the camera moved: what stayed is new too
+        both = seen & (after > 0) & (clean_moved > 0)
+        assert abs(np.corrcoef((after - clean_moved)[both], noise[both])[0, 1]) < 0.1
+        camera.reseed(11)
+        again = camera.read().depth
+        camera.reseed(11)
+        assert np.array_equal(again, camera.read().depth)  # the same seed, the same noise
+    finally:
+        camera.close()
+
+
 def test_a_lens_measured_inside_the_camera_housing_still_sees_the_table():
     """The mount as measured can put the lens behind the model's glass (on the robot PC 20 mm,
     after the camera read the table low): the camera then saw only the inside of its housing,

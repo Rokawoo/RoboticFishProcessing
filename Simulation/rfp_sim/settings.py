@@ -51,7 +51,20 @@ class SimSettings:
     # The camera: its image size and lens are vision's (VisionSettings width, height,
     # hfov_deg), passed in as `lens`; the D405's depth as it measures it:
     depth_range_m: tuple[float, float] = (0.07, 1.0)  # outside it the D405 gives no depth
-    depth_noise_m: float = 0.0005
+    # Depth noise as a stereo camera's grows, with the square of the distance (Intel's RMS
+    # error: z^2 x subpixel / (focal length in px x baseline)), at the D405's own 1280 px:
+    # 0.2 px (a plain white surface; textured: under 0.1) and its 18 mm baseline give about
+    # 4 mm at 0.5 m and 7 mm at 0.65 m, where the cell looks from. 0: no noise. (It was a
+    # flat 0.5 mm: vision's many-pixel medians hid it, and no depth change showed.)
+    depth_subpixel_px: float = 0.2
+    depth_baseline_m: float = 0.018
+    # Neighboring pixels err together (stereo matches windows of pixels): the noise is
+    # smoothed over this many px (Gaussian sigma, at 1280 px wide)
+    depth_noise_spread_px: float = 3.0
+    # Of the noise's variance, the share that stays from frame to frame while the camera is
+    # still (it follows the scene's texture); the rest is new in every frame, and only that
+    # averages out over a look's frames. A guess: measure it with the camera still
+    depth_noise_still_share: float = 0.5
     depth_edge_holes_px: int = 3  # no depth this close to a depth step (stereo occlusion); 0: off
     detector: str = "model"  # "model": the trained YOLO; "truth": the renderer's own masks
 
