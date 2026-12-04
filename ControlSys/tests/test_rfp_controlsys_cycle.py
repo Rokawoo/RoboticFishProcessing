@@ -257,6 +257,7 @@ def test_run_places_every_fish_then_reports_the_pick_area_clear(tmp_path):
     assert [row["result"] for row in rows] == ["success", "success"]
     assert [row["slot"] for row in rows] == ["1", "2"] and rows[0]["decision_source"] == "rule"
     assert float(rows[0]["grasp_z_mm"]) == 100.0 and rows[0]["heading_known"] == "True"
+    assert all(float(row["carry_mm"]) > 0 for row in rows)  # was computed, then dropped
     summary = json.loads((log.folder / "report.json").read_text(encoding="utf-8"))
     assert summary["successes"] == 2 and summary["model_version"] == "m1"
     assert (log.folder / "cycle_001.jpg").is_file()  # the observation the decision used (CS-82)
