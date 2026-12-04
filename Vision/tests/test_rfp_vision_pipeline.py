@@ -537,6 +537,24 @@ def test_under_a_thin_fish_the_table_is_not_taken_for_the_held_surface():
     assert monitor.start(frame(0.45, fish=0.45), table_distance=0.45) == []  # nothing held
 
 
+def test_a_held_fish_hanging_farther_than_when_pressed_on_is_still_held():
+    # The reference is taken with the cups pressed 40 mm into the fish; lifted, the bellows
+    # spring back and the fish hangs their stroke (and its sag) farther from the lens
+    monitor = HoldMonitor(HoldSettings())
+    monitor.set_background(held_frame(None))
+    assert monitor.start(held_frame(0.12)) == ["depth"]
+    hanging = monitor.update(held_frame(0.12 + 0.07))
+    assert hanging.held and hanging.depth_share > 0.9
+    assert monitor.update(held_frame(0.12 - 0.05)).held is False  # nearer than pressed on
+    assert monitor.update(held_frame(0.13)).held  # there again: the count starts over
+    for i in range(3):  # dropped, the table far below: still seen at once
+        assert monitor.update(held_frame(None, i)).dropped == (i == 2)
+    as_before = HoldMonitor(HoldSettings(hang_m=0.0))  # the same tolerance both ways
+    as_before.set_background(held_frame(None))
+    as_before.start(held_frame(0.12))
+    assert as_before.update(held_frame(0.19)).held is False
+
+
 def test_the_gripper_in_view_does_not_count_as_a_fish():
     monitor = HoldMonitor(HoldSettings())  # no background taken
     assert monitor.start(held_frame(0.12)) == ["depth"]

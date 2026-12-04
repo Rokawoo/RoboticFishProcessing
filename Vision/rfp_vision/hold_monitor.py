@@ -4,7 +4,8 @@ stays put in the image while the arm moves; one left behind or dropped shrinks a
 and the close surface is gone. `set_background(frame)` with nothing held, `start(frame)`
 with the cups on the fish, then `update(frame)` while the arm lifts and carries. Two cues:
 the outline against the one at the grasp (IoU), and how much of the close surface is still
-at its distance (depth needs the fish 7 cm or more from the lens). Any cue saying "there"
+at its distance, or hanging a little farther (lifted, the bellows spring back; depth needs
+the fish 7 cm or more from the lens). Any cue saying "there"
 counts; `lost_frames` frames in a row without the fish: dropped. No ROS.
 """
 
@@ -94,7 +95,8 @@ class HoldMonitor:
         iou = share = None
         if self._region is not None and frame.depth is not None:
             depth = self._small(frame.depth)
-            same = np.abs(depth - self._depth) <= s.depth_tolerance_m
+            farther = depth - self._depth  # a held fish hangs farther than pressed on, not nearer
+            same = (farther >= -s.depth_tolerance_m) & (farther <= s.depth_tolerance_m + s.hang_m)
             share = float(np.count_nonzero(same & self._region & (depth > 0)))
             share /= np.count_nonzero(self._region)
         # Any cue saying "there" settles the frame, so the model (12 ms of GPU a frame) is

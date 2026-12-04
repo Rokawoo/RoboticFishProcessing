@@ -41,7 +41,11 @@ class HoldSettings:
     use_mask: bool = True  # the fish's outline stays where it was in the image
     use_depth: bool = True  # the surface near the camera stays at its distance
     near_m: float = 0.25  # a held fish is closer to the camera than this; the table is farther
-    depth_tolerance_m: float = 0.04  # bellows stretch and the fish sags when lifted
+    depth_tolerance_m: float = 0.04  # either way: noise, the fish sagging and swinging
+    # Farther only: the reference is taken with the cups pressed on, and lifted, the bellows
+    # spring back by their stroke. With the deeper press (40 mm) a held fish hung about all of
+    # the tolerance away, and a fish still on the cups was taken for dropped. 0: as before
+    hang_m: float = 0.04
     min_depth_share: float = 0.5  # of the held surface that must still be there
     min_region_share: float = 0.03  # of the image the held surface must cover to be usable
     min_iou: float = 0.5  # outline now against the outline at the grasp
