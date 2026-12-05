@@ -660,6 +660,25 @@ def test_a_fish_cut_off_from_the_search_s_height_is_not_forgotten():
     assert "none can be picked" in report.ended and "out_of_frame" in report.ended
 
 
+def test_a_fish_seen_from_afar_and_never_from_above_it_is_set_aside_after_its_looks():
+    # Seen whole by every search and by no look over it: forgotten after each, it came back
+    # as a new fish, no looks counted, and was looked at again and again (the benchmark: 99
+    # looks, until MAX_IDLE paused the run with another fish's reason)
+    class OnlyFromAfar(Table):
+        def observe(self, t_base_camera, on_frame=None, frames=None):
+            observation = super().observe(t_base_camera, on_frame, frames)
+            if frames is None:  # a look over it, not a search's
+                observation.fish_list.fish.clear()
+            return observation
+
+    rig = Rig(A)
+    rig.table.__class__ = OnlyFromAfar
+    report = rig.run()
+    assert "none can be picked" in report.ended and "looked at from above it" in report.ended
+    rounds = ControlSettings().max_looks_per_fish + 1  # a search and a look over it each
+    assert rig.table.observations <= 2 * rounds + 2
+
+
 class Turned(Table):
     """A camera turned 90 deg on its mount that the workcell doesn't know of: each fish is
     seen turned about the camera."""

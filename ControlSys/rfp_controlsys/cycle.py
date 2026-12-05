@@ -71,6 +71,7 @@ PICK_AREA_SLACK = 0.10
 SAME_WHOLE = 0.05  # m: a fish seen whole this close to a sighting is that fish
 SAME_CUT = 0.15  # m: the same, seen cut off (its middle is only estimated)
 FOCUS_MATCH = 0.35  # m from where the fish was expected: the fish a focus look is about
+NOT_FOUND = "no fish to pick found when looked at from above it"
 CAMERA_MOVED = 0.03  # m the camera moves between two looks for the mount check to count
 # A jump at least this share of the camera's move: the camera turned 60 deg or more on its
 # mount (2 sin(30 deg); half a turn: twice the move). At half the move two long fish lying
@@ -213,6 +214,10 @@ class PickPlaceCycle:
         self.sequence: GraspSequence | None = None  # the grasp in progress or last run
         self._attempts = Attempts(settings.same_fish_m)  # by the fish's middle
         self.sightings: list[Sighting] = []  # fish seen and not placed yet
+        # Sightings a look didn't find where they were: a fish seen there again is the same
+        # one, its looks counted on. Seen from afar and never from above it, a fish was looked
+        # at again and again (99 looks in a benchmark scene) until MAX_IDLE
+        self._forgotten: list[Sighting] = []
         self._pose_index = 0
         # Slots are used in turn, round and round: a placed fish is taken away before its
         # slot comes round again, so one slot is enough
@@ -270,6 +275,7 @@ class PickPlaceCycle:
         self._pause("Fish are on the table but none can be picked: " + self._why())
         for sighting in self.sightings:  # someone may have moved them
             sighting.looks = 0
+        self._forgotten.clear()
 
     def _find_and_grasp(self) -> bool:
         target = self._next_target()
@@ -361,8 +367,8 @@ class PickPlaceCycle:
             pose, observation = reached
             fish = self._match(observation.fish_list, before[0])
             if fish is None:  # gone, or never was a fish
-                if target in self.sightings:
-                    self.sightings.remove(target)
+                target.looks += 1  # a look without a candidate, kept if it is seen again
+                self._forget(target)
                 self.console.info("the fish isn't there any more")
                 return None
             if self._alone(observation.fish_list, before[0]):  # not one fish for another
@@ -590,7 +596,9 @@ class PickPlaceCycle:
         for fish, guess, whole in unmatched:
             sighting = self._sighting_near(guess[0], whole, seen, FOCUS_MATCH)
             if sighting is None:
-                sighting = Sighting(guess[0], guess[1], guess[2], fish.thickness, whole)
+                sighting = self._seen_again(guess[0]) or Sighting(
+                    guess[0], guess[1], guess[2], fish.thickness, whole
+                )
                 self.sightings.append(sighting)
             self._update(sighting, fish, guess, whole)
             seen.append(sighting)
@@ -602,7 +610,24 @@ class PickPlaceCycle:
                 # search's height a fish at its far corner showed 0.23 m of itself, guessed
                 # 0.22 m out): forgotten, the run ended "pick area clear" with it still there
                 continue
-            self.sightings.remove(sighting)  # where it was is in view: it's gone
+            self._forget(sighting)  # where it was is in view: it's gone
+
+    def _forget(self, sighting: Sighting) -> None:
+        """A sighting whose fish a look didn't find where it was: gone, unless seen again."""
+        if sighting in self.sightings:
+            self.sightings.remove(sighting)
+        if sighting not in self._forgotten:
+            self._forgotten.append(sighting)
+
+    def _seen_again(self, xy) -> Sighting | None:
+        """The forgotten sighting nearest `xy` (within FOCUS_MATCH), no longer forgotten."""
+        near = [(float(np.linalg.norm(s.xy - xy)), s) for s in self._forgotten]
+        near = [pair for pair in near if pair[0] <= FOCUS_MATCH]
+        if not near:
+            return None
+        sighting = min(near, key=lambda pair: pair[0])[1]
+        self._forgotten.remove(sighting)
+        return sighting
 
     def _plan_problem(self, plan) -> str | None:
         """What keeps the arm from going through a grasp plan from where it is (IK and the
@@ -754,8 +779,11 @@ class PickPlaceCycle:
         for sighting in self.sightings:
             if self._attempts.count(sighting.xy) >= self.settings.max_attempts_per_fish:
                 why = "attempt limit reached (CS-62)"
-            else:
-                why = sighting.why or "not chosen"
+            elif sighting.why:
+                why = sighting.why
+            else:  # seen as one to pick from afar
+                set_aside = sighting.looks >= self.settings.max_looks_per_fish
+                why = NOT_FOUND if set_aside else "not chosen"
             reasons.append(f"fish at {_where(sighting.xy)}: {why}")
         return "; ".join(reasons) or "attempt limit reached for each (CS-62)"
 
@@ -964,6 +992,7 @@ class PickPlaceCycle:
             self._last_result, self._last_failed = "success", None
             for sighting in self._sightings_at(fish.middle):  # it's in its slot now
                 self.sightings.remove(sighting)
+            self._forgotten.clear()  # what looks missed before this place (this fish, too)
 
     def _sightings_at(self, middle) -> list[Sighting]:
         """The sightings of the fish whose middle is at `middle`."""
