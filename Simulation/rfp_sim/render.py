@@ -246,7 +246,10 @@ class VirtualCamera:
         if kept is None or kept[1].shape != shape or not np.allclose(pose, kept[0], atol=1e-6):
             self._still = (pose.copy(), self._field(shape))
         still = min(max(s.depth_noise_still_share, 0.0), 1.0)
-        return math.sqrt(still) * self._still[1] + math.sqrt(1 - still) * self._field(shape)
+        noise = self._field(shape)  # the new part (drawn after the still part, as always)
+        noise *= math.sqrt(1 - still)
+        noise += math.sqrt(still) * self._still[1]
+        return noise
 
     def _field(self, shape: tuple[int, int]) -> np.ndarray:
         """Gaussian noise smoothed over depth_noise_spread_px, RMS 1."""
@@ -270,19 +273,25 @@ class VirtualCamera:
         self.scene.update()
         self._aim()
         self.plotter.render()
-        color = np.ascontiguousarray(self.plotter.screenshot(return_img=True)[:, :, ::-1])
-        depth = -self.plotter.get_image_depth(fill_value=np.nan, reset_camera_clipping_range=False)
-        depth = np.nan_to_num(depth.astype(np.float32), nan=0.0)
+        color = cv2.cvtColor(self.plotter.screenshot(return_img=True), cv2.COLOR_RGB2BGR)
+        depth = self.plotter.get_image_depth(fill_value=np.nan, reset_camera_clipping_range=False)
+        depth = np.asarray(depth, dtype=np.float32)  # a plain array (pyvista's is a subclass)
+        np.negative(depth, out=depth)  # distance along the optical axis
+        np.nan_to_num(depth, copy=False, nan=0.0)
         if s.depth_edge_holes_px > 0:  # one camera of the pair can't see past an edge
             steps = np.hypot(cv2.Sobel(depth, cv2.CV_32F, 1, 0), cv2.Sobel(depth, cv2.CV_32F, 0, 1))
             size = 2 * s.depth_edge_holes_px + 1
-            holes = cv2.dilate((steps > 0.04).astype(np.uint8), np.ones((size, size), np.uint8))
-            depth[holes > 0] = 0.0  # > 0.04: a step of more than about 1 cm between pixels
+            # > 0.04: a step of more than about 1 cm between pixels
+            holes = cv2.dilate((steps > 0.04).view(np.uint8), np.ones((size, size), np.uint8))
+            np.copyto(depth, 0.0, where=holes.view(bool))
         noise = self._noise(depth.shape)
         if noise is not None:
             native_fx = self.intrinsics.fx * NATIVE_WIDTH / self.intrinsics.width
             scale = s.depth_subpixel_px / (native_fx * s.depth_baseline_m)  # 1/m
-            depth += noise * (depth * depth * scale)
+            spread = depth * depth  # the error grows with the distance squared
+            spread *= scale
+            spread *= noise
+            depth += spread
         low, high = s.depth_range_m
         depth[(depth < low) | (depth > high)] = 0.0  # no measurement, as on the D405
         if self.labels:

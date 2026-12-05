@@ -11,7 +11,7 @@ import math
 import time
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from rfp_arm.poses import invert, wrap, yaw_of
@@ -113,7 +113,10 @@ def build_bench(
     if hasattr(detector, "warm_up"):
         detector.warm_up(session.camera.read().color)
     vision = _CountingVision(session.camera, detector, locator, vision_settings)
-    return Bench(session, vision, cell, sim, control_settings, hold_check)
+    # No live view: it only draws, for nobody here, and its inference takes wall-clock time
+    # that ages the fish list (fish_list_max_age_s)
+    control = replace(control_settings, live_view_s=0.0)
+    return Bench(session, vision, cell, sim, control, hold_check)
 
 
 def run_scene(bench: Bench, seed: int) -> list[dict]:
