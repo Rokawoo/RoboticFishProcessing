@@ -22,7 +22,7 @@ Settings: the `simulation` section of [control_panel.yaml](../control_panel.yaml
 
 ## Benchmark
 
-`python Simulation/benchmark.py` runs the real cycle on 20 seeded scenes with nobody at the console and scores each fish against the simulator's truth: where it ended up, its distance from its slot, its heading error, where the cups took it relative to its true center of mass, failures, looks, wrist travel and simulated time. The same seed gives the same scenes, so two runs differ by code and settings alone. Results go to `Simulation/benchmarks/` (not in Git).
+`python Simulation/benchmark.py` runs the real cycle on 20 seeded scenes with nobody at the console and scores each fish against the simulator's truth: where it ended up, its distance from its slot, its heading error, where the cups took it relative to its true center of mass, failures, looks, wrist travel, simulated time, how high fish were carried and how far the carried fish's lowest point cleared the table and the fish under it (from the meshes as they lie: under 0 is a hit). The same seed gives the same scenes. Results go to `Simulation/benchmarks/` (not in Git).
 
 | Option | |
 |---|---|

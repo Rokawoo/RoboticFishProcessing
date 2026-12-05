@@ -643,9 +643,12 @@ def test_the_benchmark_scores_each_fish_against_the_truth():
         # the cups at the outline's middle (no shift here): behind its center of mass
         assert abs(row["grasp_from_middle_mm"]) < 25 and row["grasp_from_com_mm"] < 0
         assert abs(row["grasp_height_mm"]) < 10  # vision's top under the cups against the truth
+        # alone on the table: carried low (its height, droop and lift_margin), clear of it
+        assert row["carry_mm"] < 250 and row["carry_clearance_mm"] >= 40
     summary = summarize(rows)
     assert summary["placed"] == 2 and summary["fish"] == 2 and summary["failures"] == {}
     assert summary["grasp_height_mm"]["p10"] <= summary["grasp_height_mm"]["p90"]
+    assert summary["carry_clearance_mm"] == min(row["carry_clearance_mm"] for row in rows)
     assert any("(was" in line for line in report_lines(summary, summary))
 
 
