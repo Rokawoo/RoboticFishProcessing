@@ -124,15 +124,12 @@ class CollisionModel:
         """(a body's name, a point of the box it reaches) where the arm at `joints` would be
         inside `box` (a workcell.Box: x and y ranges in its frame, turned `yaw` about the
         base, and z), within the margins; None if it stays out."""
-        frames = chain.link_poses(np.asarray(joints, float))
-        links = [chain.base_link, *chain.links]
         low = np.array([box.x[0], box.y[0], box.z[0]], float)
         high = np.array([box.x[1], box.y[1], box.z[1]], float)
         c, s = np.cos(getattr(box, "yaw", 0.0)), np.sin(getattr(box, "yaw", 0.0))
         to_box = np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])  # rows: its axes in {B}
-        for body in self.bodies:
-            t = frames[links.index(body.link)]
-            centers = (body.spheres[:, :3] @ t[:3, :3].T + t[:3, 3]) @ to_box.T  # box frame
+        for body, centers in self._placed(chain, joints):
+            centers = centers @ to_box.T  # in the box's frame
             nearest = np.clip(centers, low, high)  # the box's point nearest each sphere
             gap = nearest - centers
             inside = np.einsum("ij,ij->i", gap, gap) < body.spheres[:, 3] ** 2
@@ -144,17 +141,31 @@ class CollisionModel:
         """The body (not on the tool's link) between a camera at height `below` looking
         down and the table at (x, y), the arm at `joints`; None if none is. The camera
         can't see a fish there: what it takes for one there is the arm itself."""
-        frames = chain.link_poses(np.asarray(joints, float))
-        links = [chain.base_link, *chain.links]
-        for body in self.bodies:
+        for body, centers in self._placed(chain, joints):
             if body.link == chain.tip_link:  # the gripper: the camera's view is clear of it
                 continue
-            t = frames[links.index(body.link)]
-            centers = body.spheres[:, :3] @ t[:3, :3].T + t[:3, 3]
             gap = np.hypot(centers[:, 0] - xy[0], centers[:, 1] - xy[1])
             if ((gap < body.spheres[:, 3]) & (centers[:, 2] < below)).any():
                 return body.name
         return None
+
+    def spheres_at(self, chain: Chain, joints: Sequence[float]) -> np.ndarray:
+        """(n, 4): the spheres of the bodies not on the tool's link (the camera's view is
+        clear of the gripper), centers in the base frame and radii, the arm at `joints`."""
+        placed = [
+            np.column_stack([centers, body.spheres[:, 3]])
+            for body, centers in self._placed(chain, joints)
+            if body.link != chain.tip_link
+        ]
+        return np.vstack(placed) if placed else np.zeros((0, 4))
+
+    def _placed(self, chain: Chain, joints: Sequence[float]):
+        """(body, its spheres' centers in the base frame) for each body, the arm at `joints`."""
+        frames = chain.link_poses(np.asarray(joints, float))
+        links = [chain.base_link, *chain.links]
+        for body in self.bodies:
+            t = frames[links.index(body.link)]
+            yield body, body.spheres[:, :3] @ t[:3, :3].T + t[:3, 3]
 
     def path_problem(self, chain: Chain, positions) -> tuple[int, str] | None:
         """(the index of the given pose by which it happens, what hits what) where a path

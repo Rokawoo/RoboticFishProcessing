@@ -6,6 +6,7 @@ around it, and the plane under the cups that the approach follows. Not done yet:
 keypoints.
 """
 
+import dataclasses
 import math
 from dataclasses import dataclass, field
 
@@ -52,6 +53,13 @@ MIN_BODY_POINTS = 30  # depth points on a fish for its height when there are non
 # m: a fish's top measured lower than this above the table where the cups go is no fish's top
 # (bad depth there): not picked, as the cups would be sent down to it
 MIN_FISH_HEIGHT = 0.03
+# The arm in view cuts an outline off where the outline runs along it across this share of
+# its width or more, in an end's quarter: the fish may go on under it (a fish's tail merged
+# with the arm sent a grasp beside it). Its spheres reach up to 1 cm past it, so a fish lying
+# against it meets them anyway: at a fin's tip or along its back it is seen end to end (3-5 mm
+# off), and taken for cut off there, no look saw it whole
+ARM_CUT_ACROSS = 0.5
+ARM_NEAR_PX = 2.0  # px: meeting the arm (its spheres are past it already)
 
 
 @dataclass
@@ -218,8 +226,20 @@ class FishLocator:
         self.calibration_version = calibration_version
 
     def locate(
-        self, frame: Frame, detections: list[Detection], t_base_camera: np.ndarray
+        self,
+        frame: Frame,
+        detections: list[Detection],
+        t_base_camera: np.ndarray,
+        hidden: np.ndarray | None = None,
     ) -> FishList:
+        """`hidden`: (height, width) bool, the pixels the arm's own body covers (nothing behind
+        it is seen): left out of the outlines and the depth, and an outline running into it
+        across an end (ARM_CUT_ACROSS) is cut off there, as at the image's edge."""
+        arm = None
+        if hidden is not None and hidden.shape == frame.color.shape[:2] and hidden.any():
+            arm = _ArmInView(hidden)
+            frame = arm.without(frame)
+            detections = [d for d in map(arm.trim, detections) if d is not None]
         order = sorted(detections, key=lambda d: (d.polygon[:, 0].mean(), d.polygon[:, 1].mean()))
         # A weak detection (often a second outline of part of the same fish) mustn't make a
         # fish look crowded: only detections that are trusted count as neighbors.
@@ -230,7 +250,9 @@ class FishLocator:
             others = [d.polygon for d in order if d is not detection]
             if not self.settings.depth_skips_other_fish:
                 others = []
-            fish.append(self._fish(i + 1, detection, overlaps[i], frame, t_base_camera, others))
+            fish.append(
+                self._fish(i + 1, detection, overlaps[i], frame, t_base_camera, others, arm)
+            )
         return FishList(
             frame.frame_id,
             frame.stamp,
@@ -241,20 +263,20 @@ class FishLocator:
             self.calibration_version,
         )
 
-    def _fish(self, fish_id, detection, overlap, frame, t_base_camera, others=()) -> Fish:
-        """`others`: the outlines of the frame's other detections (depth_skips_other_fish)."""
+    def _fish(self, fish_id, detection, overlap, frame, t_base_camera, others=(), arm=None) -> Fish:
+        """`others`: the outlines of the frame's other detections (depth_skips_other_fish);
+        `arm`: an _ArmInView, or None."""
         s = self.settings
         polygon = np.asarray(detection.polygon, float)
         failed: set[str] = set()
+        details: dict[str, str] = {}
         if detection.conf < s.min_confidence:
             failed.add("low_confidence")
-        widen = 1.0  # of the margin at the image's edge
-        if touches_border(polygon, frame.size, widen * s.border_margin_px):
-            failed.add("out_of_frame")
+        widen = 1.0  # of the margins at the image's edge and the arm
+        _cut_off(polygon, frame, s, arm, failed, details, widen)
 
         fish = Fish(fish_id, False, "none", detection.conf, None, None, None, 0.0, 0.0, 0.0, None,
                     overlap, polygon)  # fmt: skip
-        details = {"out_of_frame": "cut off at the image's edge"}
         try:
             _, centroid_px, _ = fish_heading.polygon_moments(polygon)
         except ValueError:
@@ -282,8 +304,7 @@ class FishLocator:
                     _, centroid_px, _ = fish_heading.polygon_moments(polygon)
                     failed.discard("out_of_frame")  # the model's outline took in more
                     widen = 2.0  # depth's edge moves a few px from frame to frame
-                    if touches_border(polygon, frame.size, widen * s.border_margin_px):
-                        failed.add("out_of_frame")
+                    _cut_off(polygon, frame, s, arm, failed, details, widen)
         if depth and s.measure_table and not fish.raised:
             around = self._table_around(frame, polygon, t_base_camera)
             if around is not None and abs(around - self.table_z) <= s.table_search_m:
@@ -334,6 +355,8 @@ class FishLocator:
         fish.seen_span = (float(along.min()), float(along.max()))
         if "out_of_frame" in failed:  # which end runs out of the image (H-10, in {B})
             edge = fish_heading.at_border(polygon, frame.size, widen * s.border_margin_px)
+            if arm is not None:  # or behind the arm
+                edge |= arm.cuts(polygon, widen * ARM_NEAR_PX)
             share = (along[edge] - along.min()) / max(fish.total_length, 1e-9)
             fish.cut_ends = (bool((share <= 0.25).any()), bool((share >= 0.75).any()))
         rise = middle_plane = None
@@ -596,6 +619,90 @@ class FishLocator:
         # pointPolygonTest works in float32: millimeters keep the precision
         inside = inside_polygon(outline_xy * 1000.0, np.array(cups) * 1000.0, margin * 1000.0)
         return bool(inside.all())
+
+
+def _cut_off(polygon, frame: Frame, s, arm, failed: set[str], details, widen=1.0) -> None:
+    """Adds out_of_frame (and why) to `failed` where the outline comes within `widen` times
+    border_margin_px of the image's edge, or ends at the arm in view (`arm`: an _ArmInView,
+    or None)."""
+    if touches_border(polygon, frame.size, widen * s.border_margin_px):
+        failed.add("out_of_frame")
+        details["out_of_frame"] = "cut off at the image's edge"
+    elif arm is not None and arm.cuts(polygon, widen * ARM_NEAR_PX).any():
+        failed.add("out_of_frame")
+        details["out_of_frame"] = "partly hidden by the arm"
+
+
+class _ArmInView:
+    """The pixels of a frame the arm's own body covers (geometry.spheres_mask)."""
+
+    def __init__(self, mask: np.ndarray):
+        self.mask = mask
+        self._grown: dict[float, np.ndarray] = {}
+
+    def without(self, frame: Frame) -> Frame:
+        """The frame without depth on the arm: it isn't what a fish lies on or beside (from
+        above, the arm near the base stood out as the most prominent thing in an outline,
+        and the fish's body was measured from it)."""
+        if frame.depth is None or frame.depth.shape[:2] != self.mask.shape:
+            return frame
+        depth = np.where(self.mask, 0, frame.depth).astype(frame.depth.dtype)
+        return dataclasses.replace(frame, depth=depth)
+
+    def trim(self, detection: Detection) -> Detection | None:
+        """The detection without what the arm covers (its largest piece); None where the arm
+        is most of it: the detector took the arm, or a fish merged with it, for a fish (a
+        grasp went to the table beside the fish's tail)."""
+        mask = polygon_mask(detection.polygon, self.mask.shape) > 0
+        covered = int((mask & self.mask).sum())
+        if not covered:
+            return detection
+        if 2 * covered >= mask.sum():
+            return None
+        seen = (mask & ~self.mask).astype(np.uint8)
+        contours, _ = cv2.findContours(seen, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        polygon = max(contours, key=cv2.contourArea).reshape(-1, 2).astype(float)
+        if len(polygon) < 3:
+            return None
+        box = (*map(float, polygon.min(axis=0)), *map(float, polygon.max(axis=0)))
+        return dataclasses.replace(detection, box=box, polygon=polygon)
+
+    def cuts(self, polygon, margin_px: float) -> np.ndarray:
+        """Which outline points end it at the arm: within `margin_px` of it in an end's
+        quarter (along its long axis in the image), where they run across ARM_CUT_ACROSS of
+        its width or more."""
+        near = self.near(polygon, margin_px)
+        if not near.any():
+            return near
+        points = np.asarray(polygon, float).reshape(-1, 2)
+        try:
+            center, axis = fish_heading.body_axis(points)
+        except ValueError:
+            return near
+        along, across = fish_heading.along_axis(points, center, axis).T
+        low, high = along.min(), along.max()
+        width = across.max() - across.min()
+        cut = np.zeros(len(points), bool)
+        for end in (along <= low + 0.25 * (high - low), along >= high - 0.25 * (high - low)):
+            meets = near & end
+            if meets.any() and np.ptp(across[meets]) >= ARM_CUT_ACROSS * width:
+                cut |= meets
+        return cut
+
+    def near(self, polygon, margin_px: float) -> np.ndarray:
+        """Which outline points lie within `margin_px` of the arm."""
+        if margin_px not in self._grown:
+            size = 2 * math.ceil(margin_px) + 1
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+            self._grown[margin_px] = cv2.dilate(self.mask.astype(np.uint8), kernel) > 0
+        grown = self._grown[margin_px]
+        h, w = grown.shape
+        points = np.round(np.asarray(polygon, float).reshape(-1, 2)).astype(int)
+        inside = (points[:, 0] >= 0) & (points[:, 0] < w) & (points[:, 1] >= 0)
+        inside &= points[:, 1] < h
+        result = np.zeros(len(points), bool)
+        result[inside] = grown[points[inside, 1], points[inside, 0]]
+        return result
 
 
 def _finish(fish: Fish, failed: set[str], details: dict[str, str] | None = None) -> Fish:

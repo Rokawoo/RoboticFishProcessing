@@ -73,9 +73,9 @@ class _Rows:
 class _CountingVision(VisionSystem):
     looks = 0
 
-    def observe(self, t_base_camera, on_frame=None, frames=None):
+    def observe(self, t_base_camera, on_frame=None, frames=None, hidden=None):
         self.looks += 1
-        return super().observe(t_base_camera, on_frame, frames)
+        return super().observe(t_base_camera, on_frame, frames, hidden)
 
 
 @dataclass

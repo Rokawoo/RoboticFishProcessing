@@ -551,15 +551,13 @@ class PickPlaceCycle:
         self._sleep(self.settings.settle_s)
         tcp = self.arm.tcp_pose()
         self._tool_yaw = yaw_of(tcp)
+        camera = self.workcell.camera_of_tcp(tcp)
         try:
-            if frames is None:
-                observation = self.vision.observe(self.workcell.camera_of_tcp(tcp))
-            else:
-                observation = self.vision.observe(self.workcell.camera_of_tcp(tcp), frames=frames)
+            observation = self.vision.observe(camera, frames=frames, hidden=self._arm_spheres())
         except CameraError as e:
             raise RunStopped(f"camera failure: {e}") from None
         self._frame = observation.frame
-        self._frame_camera = self.workcell.camera_of_tcp(tcp)
+        self._frame_camera = camera
         self._say_lens(observation.frame)
         self.vision.hold.set_background(observation.frame)  # nothing is held here
         self._remember(observation)
@@ -605,7 +603,9 @@ class PickPlaceCycle:
             self._update(sighting, fish, guess, whole)
             seen.append(sighting)
         for sighting in list(self.sightings):
-            if sighting in seen or not _in_view(sighting.xy, self.workcell, frame, camera):
+            if sighting in seen or not _in_view(
+                sighting.xy, self.workcell, frame, camera, observation.hidden
+            ):
                 continue
             if any(np.linalg.norm(xy - sighting.xy) <= FOCUS_MATCH for xy in beyond):
                 # Seen cut off from here, its middle guessed past the pick area (from the
@@ -649,6 +649,27 @@ class PickPlaceCycle:
     def _plan_problem(self, plan) -> str | None:
         """What keeps the arm from going through a grasp plan from where it is (IK and the
         arm against itself, grasp.plan_problem); None if nothing does or it can't tell."""
+        q = self._joints_now()
+        return None if q is None else plan_problem(plan, self.workcell, FR5, q)
+
+    def _under_arm(self, camera_z: float):
+        """A test of whether the arm's own body (now) lies between the camera and a point
+        (x, y) of the table; None if the arm can't tell (no joints or collision model)."""
+        collision, q = self.workcell.collision, self._joints_now()
+        if collision is None or q is None:
+            return None
+        return lambda xy: collision.over(FR5, q, xy, camera_z) is not None
+
+    def _arm_spheres(self) -> np.ndarray | None:
+        """(n, 4) spheres in {B} around the arm's own body as it is now, which vision leaves
+        out of a look (leave_out_arm); None if the arm can't tell."""
+        collision, q = self.workcell.collision, self._joints_now()
+        if collision is None or q is None:
+            return None
+        return collision.spheres_at(FR5, q)
+
+    def _joints_now(self) -> list[float] | None:
+        """The arm's joints now in FR5's order; None if it can't tell."""
         joints = getattr(self.arm, "joints", None)
         if joints is None:
             return None
@@ -656,20 +677,7 @@ class PickPlaceCycle:
             now = joints()
         except ArmError:
             return None
-        return plan_problem(plan, self.workcell, FR5, [now[name] for name in FR5.joint_names])
-
-    def _under_arm(self, camera_z: float):
-        """A test of whether the arm's own body (now) lies between the camera and a point
-        (x, y) of the table; None if the arm can't tell (no joints or collision model)."""
-        collision, joints = self.workcell.collision, getattr(self.arm, "joints", None)
-        if collision is None or joints is None:
-            return None
-        try:
-            now = joints()
-        except ArmError:
-            return None
-        q = [now[name] for name in FR5.joint_names]
-        return lambda xy: collision.over(FR5, q, xy, camera_z) is not None
+        return [now[name] for name in FR5.joint_names]
 
     def _update(self, sighting: Sighting, fish: Fish, guess, whole: bool) -> None:
         """A sighting, from what one look saw of its fish."""
@@ -1237,17 +1245,22 @@ def _reason(fish: Fish) -> str:
     return f"{fish.failure_code} ({fish.detail})" if fish.detail else fish.failure_code
 
 
-def _in_view(xy, cell: Workcell, frame: Frame, camera: np.ndarray, margin: float = 0.1) -> bool:
-    """Whether a point on the table lies well inside the image of a look."""
+def _in_view(
+    xy, cell: Workcell, frame: Frame, camera: np.ndarray, hidden=None, margin: float = 0.1
+) -> bool:
+    """Whether a point on the table lies well inside the image of a look, not where the
+    arm's own body hides it (`hidden`: Observation.hidden)."""
     point = np.array([xy[0], xy[1], cell.table_z + 0.05])
     in_camera = to_frame(np.linalg.inv(camera), point)[0]
     if in_camera[2] <= 0:
         return False
     k = frame.intrinsics
     u, v = k.project(in_camera)[0]
-    return margin * k.width <= u <= (1 - margin) * k.width and (
+    if not (margin * k.width <= u <= (1 - margin) * k.width) or not (
         margin * k.height <= v <= (1 - margin) * k.height
-    )
+    ):
+        return False
+    return hidden is None or hidden.shape != (k.height, k.width) or not hidden[int(v), int(u)]
 
 
 def cup_rims(settings) -> np.ndarray | None:

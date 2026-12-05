@@ -100,7 +100,7 @@ class Table:
         now = time.monotonic()
         return Frame(np.zeros((180, 320, 3), np.uint8), None, K, now, time.time(), self.frames)
 
-    def observe(self, t_base_camera, on_frame=None, frames=None) -> Observation:
+    def observe(self, t_base_camera, on_frame=None, frames=None, hidden=None) -> Observation:
         self.observations += 1
         if action := self.before_observation.get(self.observations):
             action()
@@ -616,7 +616,7 @@ def test_a_fish_cut_off_is_looked_at_from_higher_until_it_is_seen_whole():
     heights = []
 
     class Closer(Table):
-        def observe(self, t_base_camera, on_frame=None, frames=None):
+        def observe(self, t_base_camera, on_frame=None, frames=None, hidden=None):
             observation = super().observe(t_base_camera, on_frame)
             heights.append(round(float(t_base_camera[2, 3]), 3))
             whole = t_base_camera[2, 3] > 0.50  # high enough: the whole fish, too wide
@@ -643,7 +643,7 @@ def test_a_fish_cut_off_from_the_search_s_height_is_not_forgotten():
     searches = []
 
     class FarEdge(Table):
-        def observe(self, t_base_camera, on_frame=None, frames=None):
+        def observe(self, t_base_camera, on_frame=None, frames=None, hidden=None):
             observation = super().observe(t_base_camera, on_frame, frames)
             if frames is not None:  # a search's quick look
                 searches.append(1)
@@ -665,7 +665,7 @@ def test_a_fish_seen_from_afar_and_never_from_above_it_is_set_aside_after_its_lo
     # as a new fish, no looks counted, and was looked at again and again (the benchmark: 99
     # looks, until MAX_IDLE paused the run with another fish's reason)
     class OnlyFromAfar(Table):
-        def observe(self, t_base_camera, on_frame=None, frames=None):
+        def observe(self, t_base_camera, on_frame=None, frames=None, hidden=None):
             observation = super().observe(t_base_camera, on_frame, frames)
             if frames is None:  # a look over it, not a search's
                 observation.fish_list.fish.clear()
@@ -686,7 +686,7 @@ def test_a_placed_fish_seen_cut_off_is_not_taken_for_one_to_pick():
     class WithPlaced(Table):
         cycle = None
 
-        def observe(self, t_base_camera, on_frame=None, frames=None):
+        def observe(self, t_base_camera, on_frame=None, frames=None, hidden=None):
             observation = super().observe(t_base_camera, on_frame, frames)
             for slot, _, _ in self.cycle._placed:
                 piece = fish(9, *slot, code="out_of_frame")
@@ -709,7 +709,7 @@ class Turned(Table):
     """A camera turned 90 deg on its mount that the workcell doesn't know of: each fish is
     seen turned about the camera."""
 
-    def observe(self, t_base_camera, on_frame=None, frames=None):
+    def observe(self, t_base_camera, on_frame=None, frames=None, hidden=None):
         camera, true = t_base_camera[:2, 3], self.fish
         turn = np.array([[0.0, -1.0], [1.0, 0.0]])
         self.fish = [(*(camera + turn @ (np.array(f[:2]) - camera)), f[2]) for f in true]
@@ -816,13 +816,55 @@ def test_what_lies_under_the_arm_is_the_arm_not_a_fish(monkeypatch):
     assert all(not math.dist(s.xy, B) < 0.01 for s in rig.cycle.sightings)
 
 
+def test_vision_is_told_where_the_arm_is_at_each_look(monkeypatch):
+    # Vision leaves out what the arm's own body covers in the image (leave_out_arm): its
+    # collision spheres where its joints put them at each look; an arm that can't tell, none
+    from rfp_arm.kinematics import FR5
+    from rfp_controlsys import cycle as cycle_module
+
+    told = []
+
+    class Told(Table):
+        def observe(self, t_base_camera, on_frame=None, frames=None, hidden=None):
+            told.append(hidden)
+            return super().observe(t_base_camera, on_frame, frames)
+
+    class JointArm(SimArm):
+        def joints(self):
+            return dict(zip(FR5.joint_names, [0.0] * 6))
+
+    monkeypatch.setattr(cycle_module, "plan_problem", lambda *args: None)  # joints made up
+    rig = Rig(A)
+    rig.table.__class__ = Told
+    rig.arm = rig.cycle.arm = JointArm(CELL)
+    rig.gripper.arm = rig.arm
+    assert rig.run().successes == 1
+    spheres = CELL.collision.spheres_at(FR5, [0.0] * 6)
+    assert told and all(np.array_equal(hidden, spheres) for hidden in told)
+    told.clear()
+    rig = Rig(A)
+    rig.table.__class__ = Told
+    assert rig.run().successes == 1 and told and all(hidden is None for hidden in told)
+
+
+def test_a_fish_the_arm_hides_from_a_look_is_not_taken_for_gone():
+    # Where it was is in the image, but behind the arm: the look can't tell it has gone
+    from rfp_controlsys.cycle import _in_view
+
+    camera = pose_down((*A, CELL.table_z + 0.5), 0.0)
+    frame = Table().frame()
+    hidden = np.zeros(frame.color.shape[:2], bool)
+    assert _in_view(A, CELL, frame, camera) and _in_view(A, CELL, frame, camera, hidden)
+    assert not _in_view(A, CELL, frame, camera, ~hidden)
+
+
 def test_a_fish_cut_off_even_from_the_highest_look_gets_one_look_from_there():
     # The same look again, from as high as looks go and aimed at the same place, would see
     # the same: a move and a camera pass for nothing
     heights = []
 
     class AlwaysCut(Table):
-        def observe(self, t_base_camera, on_frame=None, frames=None):
+        def observe(self, t_base_camera, on_frame=None, frames=None, hidden=None):
             observation = super().observe(t_base_camera, on_frame)
             heights.append(round(float(t_base_camera[2, 3]), 3))
             for f in observation.fish_list.fish:

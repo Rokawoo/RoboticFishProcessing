@@ -105,6 +105,12 @@ class VisionSettings:
     min_confidence: float = 0.60  # below: low_confidence, not picked
     min_area_share: float = 0.03  # of the frame; smaller detections aren't fish
     border_margin_px: float = 8.0
+    # The arm's own body where the camera sees it (its collision spheres, from the joints) is
+    # left out: taken for a fish, a grasp went to the table, and from above near the base an
+    # outline took it in and the fish was measured 11 cm off. An outline running into it
+    # across an end is cut off there, as at the image's edge (fish_list.ARM_CUT_ACROSS).
+    # False: seen as anything else
+    leave_out_arm: bool = True
 
     # Depth (VS-45, VS-66, C.4)
     use_depth: bool = True  # False, or a camera without depth: the fish lies on the table plane

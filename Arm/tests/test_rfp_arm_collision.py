@@ -91,6 +91,24 @@ def test_where_the_arm_hides_the_table_from_the_camera():
     assert model.over(FR5, q, tcp[:2, 3], camera_z) is None
 
 
+def test_the_arms_spheres_where_it_stands():
+    # What vision leaves out of a look (rfp_vision.geometry.spheres_mask): the arm's own body
+    # where it is, without the gripper beside the camera
+    pose = CELL.observation_poses[0]
+    tcp = CELL.observation_tcp(pose)
+    q, camera_z = reach_joints(CELL, tcp), CELL.camera_of_tcp(tcp)[2, 3]
+    model = CELL.collision
+    spheres = model.spheres_at(FR5, q)
+    arm = [body for body in model.bodies if body.link != FR5.tip_link]
+    assert spheres.shape == (sum(len(body.spheres) for body in arm), 4)
+    assert np.array_equal(spheres[:, 3], np.concatenate([body.spheres[:, 3] for body in arm]))
+    # placed as `over` places them: a sphere between the camera and the table where it finds one
+    for xy in ((0.0, 0.0), (0.0, -0.15), (0.30, 0.0), tuple(tcp[:2, 3])):
+        gap = np.hypot(spheres[:, 0] - xy[0], spheres[:, 1] - xy[1])
+        between = (gap < spheres[:, 3]) & (spheres[:, 2] < camera_z)
+        assert between.any() == (model.over(FR5, q, xy, camera_z) is not None)
+
+
 def test_a_path_into_the_arm_is_refused_and_one_out_of_it_may_run():
     clear, against = joints_at(0.30, 0.0, 0.05), joints_at(0.15, 0.0, 0.05)
     path = clear + np.linspace(0, 1, 40)[:, None] * (against - clear)

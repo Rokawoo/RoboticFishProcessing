@@ -22,7 +22,7 @@ ControlSys sees only `interfaces.py`: an `Arm`, a `Gripper` and the error codes.
 | `gripper.py`, `valve.py` | The ESP32 valve board over USB or Wi-Fi (on/off only); the controller's I/O with a vacuum switch (`driver: controller`); simulated and dry-run grippers |
 | `contact.py` | Force along the tool's axis from the joint torques (no force sensor) |
 | `safety.py` | Checks every trajectory before it runs: the speed of every point of the arm, zones, joint travel, the wrist's range, the arm against itself |
-| `collision.py` | The arm and gripper as spheres: a pose or path running the arm into itself, or into a box |
+| `collision.py` | The arm and gripper as spheres: a pose or path running the arm into itself, or into a box; where the camera sees the arm (vision leaves it out) |
 | `kinematics.py`, `poses.py` | FR5 kinematics (inverse seeded, so the arm keeps its posture), pose math |
 | `sim.py` | A simulated arm for the cycle tests |
 | `moveit_arm.py` | MoveIt 2 with Pilz: point-to-point (faster without a fish on the cups) and straight moves, blended sequences, each checked by `safety.py`; cancels on Ctrl+C, a stop or a fault |

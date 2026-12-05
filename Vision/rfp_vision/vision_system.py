@@ -13,6 +13,7 @@ import numpy as np
 from rfp_vision.camera import Camera, Frame
 from rfp_vision.detector import Detection
 from rfp_vision.fish_list import FishList, FishLocator, merge_stable
+from rfp_vision.geometry import spheres_mask
 from rfp_vision.hold_monitor import HoldMonitor
 from rfp_vision.settings import VisionSettings
 
@@ -22,6 +23,7 @@ class Observation:
     fish_list: FishList
     frame: Frame  # the last frame used (with the look's depth: average_depth)
     detections: list[Detection]
+    hidden: np.ndarray | None = None  # (height, width) bool: the arm's own body (observe)
 
 
 class VisionSystem:
@@ -41,6 +43,7 @@ class VisionSystem:
         t_base_camera: np.ndarray,
         on_frame: Callable[[Frame], None] | None = None,
         frames: int | None = None,
+        hidden: np.ndarray | None = None,
     ) -> Observation:
         """
         One observation with the arm stopped (VS-13): `stable_frames` frames in a row (or
@@ -50,7 +53,8 @@ class VisionSystem:
         their own depth, noise alone moved a fish between frames by centimeters (whether the
         model's outline took in more than the fish, decided again in each frame) and it was
         set aside as unstable. `t_base_camera` is the camera's pose in {B} during the
-        observation.
+        observation; `hidden`: (n, 4) spheres in {B} (center, radius) around the arm's own body
+        there, which the camera can't see past (leave_out_arm).
         """
         s = self.settings
         count = max(1, s.stable_frames if frames is None else frames)
@@ -61,14 +65,17 @@ class VisionSystem:
         depth = None
         if s.average_depth and count > 1:
             depth = average_depth([frame for frame, _ in taken], s.depth_agree_share).depth
+        mask = None
+        if hidden is not None and len(hidden) and s.leave_out_arm:
+            mask = spheres_mask(hidden, t_base_camera, taken[-1][0].intrinsics)
         lists = []
         for frame, detections in taken:
             if depth is not None:
                 frame = dataclasses.replace(frame, depth=depth)
-            lists.append(self.locator.locate(frame, detections, t_base_camera))
+            lists.append(self.locator.locate(frame, detections, t_base_camera, hidden=mask))
             if on_frame is not None:
                 on_frame(frame)
-        return Observation(merge_stable(lists, s), frame, detections)
+        return Observation(merge_stable(lists, s), frame, detections, mask)
 
     def close(self) -> None:
         self.camera.close()

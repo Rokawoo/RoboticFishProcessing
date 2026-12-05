@@ -26,6 +26,7 @@ from rfp_vision.geometry import (
     polygon_mask,
     pose_along,
     pose_down,
+    spheres_mask,
     to_frame,
 )
 from rfp_vision.hold_monitor import HoldMonitor
@@ -113,6 +114,32 @@ def test_pixels_map_to_the_base_frame_and_back():
     up = pose_down((0, 0, 0.45), 0.0)
     up[:3, :3] = np.eye(3)  # looking up: the rays never reach the table
     assert np.isnan(pixels_on_plane(K, up, np.array([[640, 360]]), 0.0)).all()
+
+
+def test_the_arms_spheres_are_drawn_where_rays_pass_through_them():
+    # What the arm's own body covers in a look (its collision spheres, left out by vision):
+    # each sphere as the cone of rays touching it, off the image's middle (an ellipse) and
+    # reaching behind the camera too, to within a pixel
+    k = Intrinsics.from_fov(320, 180, 87.0)
+    rows, columns = np.mgrid[0 : k.height, 0 : k.width]
+    rays = k.rays(np.column_stack([columns.ravel(), rows.ravel()]))
+    rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+
+    def grown(mask):
+        return cv2.dilate(mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+
+    spheres = [((0, 0, 1.0), 0.1), ((0.6, 0.3, 0.5), 0.1), ((0.3, 0, 0.0), 0.25),
+               ((-0.2, 0.1, 0.15), 0.12)]  # fmt: skip
+    for center, radius in spheres:
+        along = rays @ center
+        passing = (np.linalg.norm(rays * along[:, None] - center, axis=1) <= radius) & (along > 0)
+        passing = passing.reshape(k.height, k.width)
+        drawn = spheres_mask([[*center, radius]], np.eye(4), k)  # the camera at {B}
+        assert drawn.any() and not (drawn & ~grown(passing)).any()
+        assert not (passing & ~grown(drawn)).any()
+    behind, beside, around = [0, 0, -1.0, 0.1], [5.0, 0, 1.0, 0.1], [0, 0, 0.05, 0.1]
+    assert not spheres_mask([behind, beside, around], np.eye(4), k).any()
+    assert not spheres_mask(np.zeros((0, 4)), np.eye(4), k).any()
 
 
 def test_depth_is_the_median_of_the_valid_pixels_around_a_point():
@@ -529,9 +556,9 @@ def look_measuring(averaged: bool):
     detector = SimpleNamespace(detect=lambda image: camera.detections)
     located, measured = locator(), []
 
-    def locate(frame, found, t_base_camera, measure=located.locate):
+    def locate(frame, found, t_base_camera, hidden=None, measure=located.locate):
         measured.append(frame)
-        return measure(frame, found, t_base_camera)
+        return measure(frame, found, t_base_camera, hidden)
 
     located.locate = locate
     settings = VisionSettings(fish_type="catfish", average_depth=averaged)
@@ -1030,3 +1057,82 @@ def test_a_depth_outline_cut_off_at_the_edge_says_which_end(monkeypatch):
     assert fish.failure_code == "out_of_frame"
     toward_head = np.array([math.cos(ALONG_Y), math.sin(ALONG_Y)])
     assert (fish.estimate(0.80)[0] - fish.seen_at[:2]) @ toward_head < -0.05  # on past the tail
+
+
+def outline_of(mask: np.ndarray, conf: float = 0.9) -> Detection:
+    """A detection of the largest region of a mask."""
+    contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    polygon = max(contours, key=cv2.contourArea).reshape(-1, 2).astype(float)
+    return Detection(0, conf, (*polygon.min(axis=0), *polygon.max(axis=0)), polygon)
+
+
+def test_the_arm_in_view_is_left_out():
+    # Looking near the base, the arm's own body is in the image (`hidden`: from its collision
+    # spheres). An outline that took it in with the fish was measured from it, the most
+    # prominent thing there (a fish 11 cm off, left as outside the pick area), and the arm
+    # outlined with a fish's tail sent a grasp to the table
+    xy = (0.40, -0.10)
+    frame, (detection,) = rounded_fish([(*xy, ALONG_Y)])
+    stand_in = {"fish_type": "stand_in", "pick_area": ((0.0, 0.8), (-0.8, 0.5))}
+    fish_mask = polygon_mask(detection.polygon, frame.depth.shape) > 0
+    tip, middle = detection.polygon[:, 0].max(), detection.polygon.mean(axis=0)  # head: +u
+
+    def arm_over(u0, u1, v0, v1):
+        """The arm 0.30 m over the table, covering those pixels: its mask, the frame, and the
+        detections of it with the fish and alone."""
+        arm = np.zeros(frame.depth.shape, bool)
+        arm[round(v0) : round(v1), round(u0) : round(u1)] = True
+        color, depth = frame.color.copy(), frame.depth.copy()
+        color[arm], depth[arm] = 200, HIGH[2, 3] - TABLE_Z - 0.30
+        return (
+            arm,
+            Frame(color, depth, K, 0.0, 0.0, 1),
+            [outline_of(fish_mask | arm), outline_of(arm)],
+        )
+
+    def off(fish):
+        return np.hypot(*(np.array(fish.seen_at[:2]) - xy))
+
+    toward_head = np.array([math.cos(ALONG_Y), math.sin(ALONG_Y)])
+    # Over the head's last 7 cm: taken in, the fish was put 18 cm off; left out, it is cut off
+    # there (it may go on under the arm) and the arm alone is no fish
+    arm, seen, (merged, alone) = arm_over(tip - 80, tip + 120, middle[1] - 150, middle[1] + 150)
+    assert off(locator(**stand_in).locate(seen, [merged], HIGH).fish[0]) > 0.10
+    (fish,) = locator(**stand_in).locate(seen, [merged, alone], HIGH, hidden=arm).fish
+    assert fish.failure_code == "out_of_frame" and fish.detail == "partly hidden by the arm"
+    assert off(fish) < 0.03 and fish.total_length > 0.50
+    assert (fish.estimate(0.70)[0] - fish.seen_at[:2]) @ toward_head > 0.03  # on under it
+    # Against the head's tip, or over a strip of its back: seen end to end, nothing cut off
+    back = detection.polygon[:, 1].min() + 3
+    for u0, u1, v0, v1 in (
+        (tip - 2, tip + 120, middle[1] - 150, middle[1] + 150),
+        (middle[0] - 100, middle[0] + 100, 0, back),
+    ):
+        arm, seen, (merged, alone) = arm_over(u0, u1, v0, v1)
+        (fish,) = locator(**stand_in).locate(seen, [merged, alone], HIGH, hidden=arm).fish
+        assert fish.vision_ok and off(fish) < 0.01 and fish.total_length > 0.55
+    # Seen as anything else when not told (leave_out_arm off, or no joints)
+    fish_list = locator(**stand_in).locate(seen, [merged, alone], HIGH, hidden=None)
+    assert len(fish_list.fish) == 2
+
+
+def test_a_look_leaves_out_what_the_arms_spheres_cover():
+    # VisionSystem.observe draws the arm's spheres (in {B}) into the look's image
+    frame, detections = rounded_fish([(0.40, -0.10, ALONG_Y)])
+    tail = detections[0].polygon[np.argmin(detections[0].polygon[:, 0])]
+    ray = HIGH[:3, :3] @ K.rays(tail[None])[0]
+    beyond = HIGH[:3, 3] + ray * 0.25 / np.linalg.norm(ray)  # 25 cm from the lens, over the tail
+    camera = FakeCamera([(frame, detections)] * 3)
+    detector = SimpleNamespace(detect=lambda image: camera.detections)
+    settings = VisionSettings(fish_type="stand_in")
+    vision = VisionSystem(camera, detector, locator(fish_type="stand_in"), settings)
+    observation = vision.observe(HIGH, hidden=np.array([[*beyond, 0.06]]))
+    assert (
+        observation.hidden.shape == frame.depth.shape
+        and observation.hidden[round(tail[1]), round(tail[0])]
+    )
+    assert observation.fish_list.fish[0].detail == "partly hidden by the arm"
+    camera.frames = [(frame, detections)] * 3
+    vision.settings.leave_out_arm = False
+    observation = vision.observe(HIGH, hidden=np.array([[*beyond, 0.06]]))
+    assert observation.hidden is None and observation.fish_list.fish[0].vision_ok

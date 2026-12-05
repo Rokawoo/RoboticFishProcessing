@@ -13,7 +13,7 @@ Running it: [the simulation](../README.md#run-it-in-the-3d-simulation), [the arm
 One cycle (`cycle.py`):
 
 - **Search:** the observation poses in turn until one sees a fish. Every fish seen is remembered, so after a place the arm goes straight to the next.
-- **Focus:** the camera straight over the fish, high enough to see all of it, again while it's cut off at the image's edge. A fish that can't be picked after `max_looks_per_fish` looks is set aside; the operator is told why.
+- **Focus:** the camera straight over the fish, high enough to see all of it, again while it's cut off at the image's edge or behind the arm. A fish that can't be picked after `max_looks_per_fish` looks is set aside; the operator is told why.
 - **Checks:** a fish that seems to jump as the camera moves means the camera isn't mounted where the workcell says: the run stops. The whole grasp plan is checked before anything moves, so no pick stops half way.
 - **Decide:** the selector chooses among the candidates; its answer is validated.
 - **Grasp:** a table measured more than `table_tolerance_m` off `table.z` next to the fish stops the run first (the cups' depth would be off by as much); carried just over what lies on the way; a failure is retried, skipped or handed to the operator; one CSV row.

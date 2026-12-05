@@ -128,6 +128,40 @@ def depth_at(
     return float(np.median(valid)), valid.size / values.size
 
 
+def spheres_mask(spheres, t_base_camera: np.ndarray, intrinsics: Intrinsics) -> np.ndarray:
+    """(height, width) bool: the pixels whose rays pass through any of `spheres` ((n, 4) in
+    {B}: center, radius), each drawn as the cone of rays touching it (an ellipse off the
+    image's middle; a sphere reaching behind the camera, as far as the image goes)."""
+    k = intrinsics
+    mask = np.zeros((k.height, k.width), np.uint8)
+    spheres = np.asarray(spheres, float).reshape(-1, 4)
+    centers = to_frame(np.linalg.inv(t_base_camera), spheres[:, :3])
+    distance = np.linalg.norm(centers, axis=1)
+    keep = distance > spheres[:, 3]  # the camera inside one: not drawn (not the arm)
+    centers, radius, distance = centers[keep], spheres[keep, 3], distance[keep]
+    if not len(centers):
+        return mask > 0
+    u = centers / distance[:, None]
+    half = np.arcsin(radius / distance)  # the cone's half angle
+    side = np.where(np.abs(u[:, :1]) < 0.9, [[1.0, 0.0, 0.0]], [[0.0, 1.0, 0.0]])
+    e1 = np.cross(u, side)
+    e1 /= np.linalg.norm(e1, axis=1, keepdims=True)
+    e2 = np.cross(u, e1)
+    turn = np.linspace(0.0, 2 * np.pi, 24, endpoint=False)
+    rays = np.cos(half)[:, None, None] * u[:, None] + np.sin(half)[:, None, None] * (
+        np.cos(turn)[None, :, None] * e1[:, None] + np.sin(turn)[None, :, None] * e2[:, None]
+    )  # spheres x 24 x 3
+    ahead = np.cos(np.maximum(np.arccos(np.clip(u[:, 2], -1, 1)) - half, 0.0)) > 1e-3
+    far = 10.0 * max(k.width, k.height)
+    z = np.maximum(rays[..., 2], 1e-3)  # rays behind the camera: toward the image's edge
+    px = np.stack([k.fx * rays[..., 0] / z + k.cx, k.fy * rays[..., 1] / z + k.cy], axis=-1)
+    px = np.clip(px, -far, far)
+    for outline in px[ahead]:
+        hull = cv2.convexHull(np.round(outline).astype(np.int32))
+        cv2.fillConvexPoly(mask, hull, 1)
+    return mask > 0
+
+
 def polygon_mask(polygon: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     """Filled 0/1 uint8 mask of a pixel polygon in an image of `shape` (height, width)."""
     mask = np.zeros(shape[:2], np.uint8)
