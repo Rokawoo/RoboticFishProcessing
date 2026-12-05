@@ -225,10 +225,12 @@ class FishLocator:
         # fish look crowded: only detections that are trusted count as neighbors.
         trusted = [d.conf >= self.settings.min_confidence for d in order]
         overlaps = _overlaps([d.polygon for d in order], self.settings.overlap_margin_px, trusted)
-        fish = [
-            self._fish(i + 1, detection, overlaps[i], frame, t_base_camera)
-            for i, detection in enumerate(order)
-        ]
+        fish = []
+        for i, detection in enumerate(order):
+            others = [d.polygon for d in order if d is not detection]
+            if not self.settings.depth_skips_other_fish:
+                others = []
+            fish.append(self._fish(i + 1, detection, overlaps[i], frame, t_base_camera, others))
         return FishList(
             frame.frame_id,
             frame.stamp,
@@ -239,7 +241,8 @@ class FishLocator:
             self.calibration_version,
         )
 
-    def _fish(self, fish_id, detection, overlap, frame, t_base_camera) -> Fish:
+    def _fish(self, fish_id, detection, overlap, frame, t_base_camera, others=()) -> Fish:
+        """`others`: the outlines of the frame's other detections (depth_skips_other_fish)."""
         s = self.settings
         polygon = np.asarray(detection.polygon, float)
         failed: set[str] = set()
@@ -265,7 +268,7 @@ class FishLocator:
         depth = s.use_depth and frame.depth is not None
         outline3d = body = None
         if depth and s.depth_outline != "off":
-            body = fish_from_depth(frame, polygon, t_base_camera, s)
+            body = fish_from_depth(frame, polygon, t_base_camera, s, others)
             if body is not None:
                 fish.raised = (
                     body.beside_z - self.table_z >= s.raised_min_m

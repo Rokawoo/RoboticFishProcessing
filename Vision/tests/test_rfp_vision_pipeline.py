@@ -949,3 +949,58 @@ def test_a_fish_propped_on_a_block_is_told_from_the_block():
     assert fish.surface_tilt == pytest.approx(math.atan(0.4), abs=math.radians(3))
     ends = [(fish.middle[:2] + d * toward - (x, y)) @ toward for d in fish.seen_span]
     assert ends[0] < -0.26 and ends[1] < 0.32  # tail to head: not on along the block to 0.38
+
+
+def rounded_fish(fish: list[tuple], camera=HIGH, thickness: float = 0.10, rounding: float = 0.02):
+    """A Frame and the detections of fish given as (x, y, heading) lying on the table, each
+    body rounded across: its height rises from the table at its edge to `thickness`
+    `rounding` in from it."""
+    cell = 0.002
+    t_camera_base = np.linalg.inv(camera)
+    rows, columns = np.mgrid[0 : K.height, 0 : K.width]
+    pixels = np.column_stack([columns.ravel(), rows.ravel()])
+    seen = pixels_on_plane(K, camera, pixels, TABLE_Z + thickness / 2)[:, :2]
+    low = seen.min(axis=0)
+    size = np.ceil((seen.max(axis=0) - low) / cell).astype(int) + 1
+    height = np.zeros((size[1], size[0]), np.float32)
+    detections = []
+    for x, y, heading in fish:
+        outline = fish_outline(x, y, heading)
+        inward = cv2.distanceTransform(polygon_mask((outline - low) / cell, height.shape),
+                                       cv2.DIST_L2, 5) * cell  # fmt: skip
+        height = np.maximum(height, thickness * np.sqrt(np.clip(inward / rounding, 0, 1)))
+        at_half = np.column_stack([outline, np.full(len(outline), TABLE_Z + thickness / 2)])
+        polygon = K.project(to_frame(t_camera_base, at_half))
+        detections.append(Detection(0, 0.9, (*polygon.min(axis=0), *polygon.max(axis=0)), polygon))
+    cells = np.floor((seen - low) / cell).astype(int)
+    top = (TABLE_Z + height[cells[:, 1], cells[:, 0]]).reshape(K.height, K.width)
+    color = np.where(top[:, :, None] > TABLE_Z, 230, 90).astype(np.uint8).repeat(3, axis=2)
+    depth = (camera[2, 3] - top).astype(np.float32)
+    return Frame(color, depth, K, 0.0, 0.0, 1), detections
+
+
+def test_a_fish_beside_another_is_measured_whole():
+    # Beside another fish as tall, the body as depth outlines it seemed to end there: the tail
+    # lost, the model's right outline counted as taking in what isn't the fish, and the middle
+    # put 6-15 cm toward the head (the benchmark: fish left as "outside the pick area", one
+    # placed 75 mm off its slot)
+    near = [(0.33, -0.10), (0.48, -0.30)]  # 0.15 m apart across, side by side for 0.4 m
+    frame, detections = rounded_fish([(x, y, ALONG_Y) for x, y in near])
+    stand_in = {"fish_type": "stand_in", "pick_area": ((0.0, 0.8), (-0.8, 0.5))}
+
+    def measured(fish_list, xy):
+        return min(fish_list.fish, key=lambda f: np.hypot(*(np.array(f.seen_at[:2]) - xy)))
+
+    fish_list = locator(**stand_in).locate(frame, detections, HIGH)
+    for xy, detection in zip(near, detections):
+        fish = measured(fish_list, xy)
+        assert np.array_equal(fish.mask_polygon, detection.polygon)  # the model's, kept
+        assert np.hypot(*(fish.middle[:2] - xy)) < 0.01 and fish.total_length > 0.55
+    before = locator(depth_skips_other_fish=False, **stand_in).locate(frame, detections, HIGH)
+    assert all(np.hypot(*(measured(before, xy).middle[:2] - xy)) > 0.04 for xy in near)
+
+    # A second outline of part of the same fish (its head end) is that fish, not another
+    head = detections[0].polygon[: len(detections[0].polygon) // 2]
+    twice = [*detections, Detection(0, 0.4, detections[0].box, head)]
+    again = measured(locator(**stand_in).locate(frame, twice, HIGH), near[0])
+    assert np.hypot(*(again.middle[:2] - near[0])) < 0.01

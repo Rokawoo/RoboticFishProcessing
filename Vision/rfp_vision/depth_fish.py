@@ -10,7 +10,7 @@ axis is the body's. Along that axis, every STATION_STEP: the cross-section's pea
 spine, what lies beside the body past its widest (a low percentile: one side may be a wall),
 and the body's edges where the cross-section comes down to near that. The body runs on from
 the core while stations stand out (prominence), and ends where they stop. No surface under
-the fish is assumed.
+the fish is assumed; other fish the model outlined are left out (not what it lies beside).
 """
 
 import math
@@ -45,13 +45,14 @@ class DepthFish:
     width: float  # m across the body at half its prominence, around its middle (no fins)
 
 
-def fish_from_depth(frame, polygon, t_base_camera, settings) -> DepthFish | None:
+def fish_from_depth(frame, polygon, t_base_camera, settings, others=()) -> DepthFish | None:
     """The fish the model outlined, by its shape in depth (module docstring); None where
-    depth can't tell (too little of it, no body standing out)."""
+    depth can't tell (too little of it, no body standing out). `others`: the outlines (px)
+    of the other fish the model saw, not what this one lies beside (_cloud)."""
     s = settings
     width_max = s.fish.width_range_m[1]
     length_max = s.fish.length_range_m[1]
-    cloud = _cloud(frame, polygon, t_base_camera, s, width_max)
+    cloud = _cloud(frame, polygon, t_base_camera, s, width_max, others)
     if cloud is None:
         return None
     points, in_model = cloud
@@ -227,9 +228,11 @@ def _smoothed(values: list[float], size: int = 7, reach: float = 0.015) -> np.nd
     return np.clip(values, median - reach, median + reach)
 
 
-def _cloud(frame, polygon, t_base_camera, s, width_max):
+def _cloud(frame, polygon, t_base_camera, s, width_max, others=()):
     """((n, 3) points in {B} of the valid depth around the model's outline, (n,) whether
-    each is inside it), or None."""
+    each is inside it), or None. None where another fish the model outlined lies (unless that
+    outline is mostly inside this one: the same fish twice): beside another fish as tall,
+    the body seemed to end, and the tail lost put its middle 6-15 cm toward the head."""
     h, w = frame.depth.shape[:2]
     fx = frame.intrinsics.fx
     distance = max(float(np.median(frame.depth[frame.depth > 0])) if (frame.depth > 0).any()
@@ -244,6 +247,10 @@ def _cloud(frame, polygon, t_base_camera, s, width_max):
     depth = cv2.medianBlur(depth, 5)  # specks of noise off
     valid = (depth >= s.depth_range_m[0]) & (depth <= s.depth_range_m[1])
     inside = polygon_mask((polygon - (x0, y0)) / step, depth.shape).astype(bool)
+    for other in others:
+        theirs = polygon_mask((np.asarray(other, float) - (x0, y0)) / step, depth.shape) > 0
+        if 2 * (theirs & inside).sum() < theirs.sum():
+            valid &= inside | ~theirs
     if (valid & inside).sum() < 30:
         return None
     rows, columns = np.nonzero(valid)

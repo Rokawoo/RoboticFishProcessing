@@ -130,6 +130,9 @@ class VisionSettings:
     raised_min_m: float = 0.03
     depth_took_in: float = 0.15
     outline_min_rise_m: float = 0.02  # less than this over what lies beside it: no body there
+    # Other fish the model outlined aren't what a fish lies beside: beside another, a body
+    # seemed to end there (the tail lost: its middle 6-15 cm off). False: they are
+    depth_skips_other_fish: bool = True
     # The fish's surface under the cups, from depth: the cups are tilted onto it
     align_to_surface: bool = True  # False: always approach straight down
     max_surface_tilt_deg: float = 15.0  # a steeper surface is approached straight down (AS-21)
