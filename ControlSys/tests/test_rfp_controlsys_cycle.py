@@ -679,6 +679,32 @@ def test_a_fish_seen_from_afar_and_never_from_above_it_is_set_aside_after_its_lo
     assert rig.table.observations <= 2 * rounds + 2
 
 
+def test_a_placed_fish_seen_cut_off_is_not_taken_for_one_to_pick():
+    # Seen from the next fish, a piece of a placed fish (its axis taken across the body) put
+    # the middle guessed from the end that showed in the pick area: no look found it whole,
+    # and a finished run ended asking the operator about it (the benchmark, seed 17)
+    class WithPlaced(Table):
+        cycle = None
+
+        def observe(self, t_base_camera, on_frame=None, frames=None):
+            observation = super().observe(t_base_camera, on_frame, frames)
+            for slot, _, _ in self.cycle._placed:
+                piece = fish(9, *slot, code="out_of_frame")
+                piece.failures, piece.total_length = ("out_of_frame",), 0.10
+                piece.seen_at = (slot[0] + 0.10, slot[1], -math.pi / 2)
+                piece.seen_span, piece.cut_ends = (-0.05, 0.05), (False, True)
+                assert CELL.in_pick_area(piece.estimate(0.6)[0])
+                observation.fish_list.fish.append(piece)
+            return observation
+
+    rig = Rig(A)
+    rig.table.__class__ = WithPlaced
+    rig.table.cycle = rig.cycle
+    report = rig.run()
+    assert report.ended == "pick area clear" and report.successes == 1
+    assert not rig.operator.alerts
+
+
 class Turned(Table):
     """A camera turned 90 deg on its mount that the workcell doesn't know of: each fish is
     seen turned about the camera."""

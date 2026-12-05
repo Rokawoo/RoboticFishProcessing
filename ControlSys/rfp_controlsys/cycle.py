@@ -71,6 +71,8 @@ PICK_AREA_SLACK = 0.10
 SAME_WHOLE = 0.05  # m: a fish seen whole this close to a sighting is that fish
 SAME_CUT = 0.15  # m: the same, seen cut off (its middle is only estimated)
 FOCUS_MATCH = 0.35  # m from where the fish was expected: the fish a focus look is about
+# m from the axis of a fish placed in its slot: what a look sees of a fish there is that one
+PLACED_NEAR = 0.10
 NOT_FOUND = "no fish to pick found when looked at from above it"
 CAMERA_MOVED = 0.03  # m the camera moves between two looks for the mount check to count
 # A jump at least this share of the camera's move: the camera turned 60 deg or more on its
@@ -525,11 +527,11 @@ class PickPlaceCycle:
         return (low + high) / 2
 
     def _match(self, fish_list: FishList, xy) -> Fish | None:
-        """The fish of a look nearest to where a fish was expected."""
+        """The fish of a look nearest to where a fish was expected (not one placed already)."""
         best, nearest = None, FOCUS_MATCH
         for fish in fish_list.fish:
             guess = fish.estimate(self._expected_length())
-            if guess is None:
+            if guess is None or self._on_placed(fish):
                 continue
             distance = float(np.linalg.norm(guess[0] - xy))
             if distance <= nearest:
@@ -576,7 +578,7 @@ class PickPlaceCycle:
         seen, unmatched, beyond = [], [], []
         for fish in fish_list.fish:
             guess = fish.estimate(expected)
-            if guess is None:
+            if guess is None or self._on_placed(fish):
                 continue
             whole = "out_of_frame" not in fish.failures
             if not self.workcell.pick_area.contains(guess[0], -PICK_AREA_SLACK):
@@ -628,6 +630,21 @@ class PickPlaceCycle:
         sighting = min(near, key=lambda pair: pair[0])[1]
         self._forgotten.remove(sighting)
         return sighting
+
+    def _on_placed(self, fish: Fish) -> bool:
+        """Whether what a look saw of a fish lies on one placed in its slot. Seen cut off from
+        the next fish, a placed one's middle, guessed from the end that showed, lay in the
+        pick area: no look found it whole, and a finished run ended asking about it."""
+        if fish.seen_at is None or not self._placed:
+            return False
+        heading = self.workcell.placement_heading
+        along = np.array([math.cos(heading), math.sin(heading)])
+        seen = np.array(fish.seen_at[:2], float)
+        for slot, length, _ in self._placed:
+            middle, half = np.asarray(slot, float), along * length / 2
+            if _segment_distance(seen, middle - half, middle + half) <= PLACED_NEAR:
+                return True
+        return False
 
     def _plan_problem(self, plan) -> str | None:
         """What keeps the arm from going through a grasp plan from where it is (IK and the
