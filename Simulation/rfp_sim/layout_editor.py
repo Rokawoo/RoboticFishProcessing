@@ -330,6 +330,7 @@ class LayoutEditor:
             size.width_range_m[1],
             size.thickness_range_m[1],
             size.balance_ahead_share * longest,  # placed, the tool is that far past the slot
+            vision.grasp_behind_m,  # or this far short of it
         )
         self.view = CameraView(vision.hfov_deg, vision.width, vision.height)
         sim = load_sim_settings(panel=panel_file)

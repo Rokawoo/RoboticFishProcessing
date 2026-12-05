@@ -1062,7 +1062,7 @@ def layout_report(workcell: Workcell, vision_settings: VisionSettings) -> list[s
     size = vision_settings.fish
     longest = size.length_range_m[1]
     fish = FishSize(longest, size.width_range_m[1], size.thickness_range_m[1],
-                    size.balance_ahead_share * longest)  # fmt: skip
+                    size.balance_ahead_share * longest, vision_settings.grasp_behind_m)  # fmt: skip
     view = CameraView(vision_settings.hfov_deg, vision_settings.width, vision_settings.height)
     return [("❌ " if f.error else "⚠️  ") + f.text for f in check_layout(workcell, fish, view)]
 

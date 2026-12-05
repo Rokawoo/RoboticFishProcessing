@@ -33,7 +33,7 @@ from rfp_arm.interfaces import (
     MotionAborted,
 )
 from rfp_arm.kinematics import FR5
-from rfp_arm.poses import tool_down, wrap, yaw_of
+from rfp_arm.poses import rot_z, tool_down, wrap, yaw_of
 from rfp_arm.workcell import ObservationPose, Workcell
 from rfp_vision.camera import CameraError, Frame
 from rfp_vision.fish_list import TABLE_PERCENTILE, Fish, FishList, heading_difference, match_fish
@@ -893,19 +893,46 @@ class PickPlaceCycle:
         )
         try:
 
-            def planned(clear_z: float | None):
-                return plan_grasp(
-                    cell, fish.grasp_pose, fish.heading_known, fish.total_length, fish.thickness,
-                    slot, self._tool_yaw, self.dry_run, self.arm.wrist_angle, fish.middle, clear_z,
-                )  # fmt: skip
+            def planned(other_way: bool = False):
+                """The plan, carried over what lies on its way. `other_way`: the fish into the
+                slot the other way round from the head end vision guessed."""
+                grasp = fish.grasp_pose
+                if other_way:  # x toward the other end
+                    grasp = grasp.copy()
+                    grasp[:3, :3] = grasp[:3, :3] @ rot_z(math.pi)
 
-            plan = planned(clear)
-            if clear is not None and plan.carry_via:  # over what lies where it really goes
-                way = [(p[:3, 3] + p[:3, 0] * plan.middle_x)[:2] for p in plan.carry_via]
-                higher = self._clear_height(fish, slot, fish_list, way)
-                if higher > clear + 1e-9:  # a detour to turn the fish passes over another
-                    plan = planned(higher)
-            if problem := self._plan_problem(plan):  # nothing moved: like a refused plan
+                def at(clear_z: float | None):
+                    return plan_grasp(
+                        cell, grasp, fish.heading_known or other_way, fish.total_length,
+                        fish.thickness, slot, self._tool_yaw, self.dry_run, self.arm.wrist_angle,
+                        fish.middle, clear_z,
+                    )  # fmt: skip
+
+                plan = at(clear)
+                if clear is not None and plan.carry_via:  # over what lies where it really goes
+                    way = [(p[:3, 3] + p[:3, 0] * plan.middle_x)[:2] for p in plan.carry_via]
+                    higher = self._clear_height(fish, slot, fish_list, way)
+                    if higher > clear + 1e-9:  # a detour to turn the fish passes over another
+                        plan = at(higher)
+                return plan
+
+            plan = planned()
+            problem = self._plan_problem(plan)
+            if problem and not fish.heading_known:
+                # Its head end only guessed: the other way round, if the arm can go that way.
+                # Held behind its middle, the guessed way put the tool past j1's stop beside a
+                # slot by it, which the other way round keeps clear of
+                try:
+                    other = planned(other_way=True)
+                except ArmError:
+                    other = None
+                if other is not None and self._plan_problem(other) is None:
+                    plan, problem = other, None
+                    self.console.info(
+                        "the slot is out of reach the way round its head end was guessed: "
+                        "placed the other way round"
+                    )
+            if problem:  # nothing moved: like a refused plan
                 raise ArmError(E_MOTION, f"the plan can't run: {problem}")
             row["carry_mm"] = round((plan.carry[2, 3] - cell.table_z) * 1000)
             if plan.wrist is not None:

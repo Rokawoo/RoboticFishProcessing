@@ -196,6 +196,9 @@ class FishSize:
     # m: how far ahead of its middle, toward the head, the cups may hold it (its balance
     # point): placed, the tool is that far past the slot
     cups_ahead: float = 0.0
+    # m: how far behind its middle they may hold it (vision's grasp_behind_m, where they don't
+    # seal nearer its balance point): placed, the tool is that far short of the slot
+    cups_behind: float = 0.0
 
 
 @dataclass
@@ -526,8 +529,25 @@ def check_layout(
                     )  # fmt: skip
         if problem:
             found.append(Finding(True, problem, tuple(slot)))
-        elif finding := _slot_wrist(cell, chain, k, slot, lift, heading, middle):
-            found.append(finding)
+        else:
+            behind = np.asarray(slot, float) - fish.cups_behind * along
+            short = fish.cups_behind > 0 and any(
+                _reach(cell, chain, behind, z, ways) is None for z in (lift, release)
+            )
+            if short:  # e.g. the slot by j1's stop, the tool past it
+                found.append(
+                    Finding(
+                        False,
+                        f"slot {k}: out of the arm's reach with the cups "
+                        f"{fish.cups_behind * 1000:.0f} mm behind the fish's middle, where they "
+                        "hold it when they don't seal nearer its balance point: such a fish whose "
+                        "head end is known isn't placed (one whose head end is unclear goes in "
+                        "the other way round). Move the slot",
+                        tuple(slot),
+                    )
+                )
+            if finding := _slot_wrist(cell, chain, k, slot, lift, heading, middle):
+                found.append(finding)
         corners = [  # around the placed fish
             np.asarray(slot) + a * fish.length / 2 * along + b * fish.width / 2 * across
             for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))

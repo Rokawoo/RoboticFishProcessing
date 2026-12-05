@@ -44,13 +44,17 @@ K = VisionSettings(width=320, height=180).lens()  # the camera as set, small
 
 
 def fish(fish_id, x, y, heading_deg=90.0, confidence=0.9, code="none", overlap=False, known=True,
-         table_z=None):  # fmt: skip
+         table_z=None, cups_ahead=0.0):  # fmt: skip
+    """`cups_ahead`: m from its middle toward the head end vision gives it, where the cups go."""
     ok = code == "none"
-    pose = pose_down((x, y, 0.10), math.radians(heading_deg)) if ok else None
+    yaw = math.radians(heading_deg)
+    pose = pose_down((x, y, 0.10), yaw) if ok else None
+    cups = (x + cups_ahead * math.cos(yaw), y + cups_ahead * math.sin(yaw), 0.10)
+    grasp = pose_down(cups, yaw) if ok else None
     outline = np.array([[100, 60], [220, 60], [220, 120], [100, 120]], float)
-    heading = math.radians(heading_deg) if ok else None
+    heading = yaw if ok else None
     bbox = (x - 0.1, x + 0.1, y - 0.3, y + 0.3, 0.0, 0.1)  # vision places failed fish too
-    return Fish(fish_id, ok, code, confidence, pose, pose, heading, 0.60, 0.12, 0.10, bbox,
+    return Fish(fish_id, ok, code, confidence, grasp, pose, heading, 0.60, 0.12, 0.10, bbox,
                 overlap, outline, heading_known=known, table_z=table_z,
                 table_measured=table_z is not None)  # fmt: skip
 
@@ -542,6 +546,42 @@ def test_a_plan_the_arm_would_fold_into_itself_on_is_refused_before_anything_mov
     assert not any("in a row" in a for a in rig.operator.alerts)
     assert A in [f[:2] for f in rig.table.fish]
     assert not any(math.dist(pose[:2, 3], A) < 0.05 for kind, pose in rig.arm.moves)
+
+
+def test_a_slot_out_of_reach_the_way_a_head_was_guessed_takes_the_fish_the_other_way(monkeypatch):
+    # By j1's stop, a fish held behind its middle puts the tool past the stop beside the slot
+    # (seed 13 of the benchmark: no joint solution at 'carry'). Its head end only guessed, it
+    # goes in the other way round, the tool as far the other side of the slot; known, it can't
+    from rfp_arm.kinematics import FR5
+    from rfp_controlsys import cycle as cycle_module
+
+    slot = np.array(CELL.slots[0])
+    along = np.array([math.cos(CELL.placement_heading), math.sin(CELL.placement_heading)])
+
+    def run(known):
+        refused = []
+
+        def problem(plan, workcell, chain, joints):  # stands in for the IK past j1's stop
+            refused.append((plan.carry[:2, 3] - slot) @ along < -0.01)  # the tool short of it
+            return "no joint solution at 'carry' in the arm's posture" if refused[-1] else None
+
+        class JointArm(SimArm):  # an arm that tells its joints: plans are checked from them
+            def joints(self):
+                return dict(zip(FR5.joint_names, [0.0] * 6))
+
+        monkeypatch.setattr(cycle_module, "plan_problem", problem)
+        rig = Rig((*A, {"known": known, "cups_ahead": -0.03}))
+        rig.arm = rig.cycle.arm = JointArm(CELL)
+        rig.gripper.arm = rig.arm
+        return rig, rig.run(), refused
+
+    rig, report, refused = run(known=False)
+    assert report.successes == 1 and report.failures == {} and refused == [True, False]
+    lowered = [pose for kind, pose in rig.arm.moves if kind == "lin" and pose[2, 3] < 0.3]
+    assert (lowered[-1][:2, 3] - slot) @ along == pytest.approx(0.03, abs=1e-6)
+    assert any("placed the other way round" in s for s in rig.operator.states)
+    rig, report, refused = run(known=True)  # one way only: refused, as before, then skipped
+    assert report.successes == 0 and report.failures == {"E_MOTION": 3} and all(refused)
 
 
 def test_the_grasp_is_measured_from_near_the_fish_not_from_the_search_height():

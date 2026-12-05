@@ -115,6 +115,22 @@ def test_the_check_finds_what_keeps_the_cell_from_working():
     assert not any("the arm's" in f.text for f in check(layout, data))  # the shipped one: clear
 
 
+def test_a_slot_out_of_reach_with_the_cups_behind_the_middle_is_a_warning():
+    # Where they don't seal nearer its balance point the cups hold a fish behind its middle,
+    # and placed, the tool is that far short of the slot. On the robot PC the slot lay by
+    # j1's stop and the tool past it that way (the benchmark: "no joint solution at 'carry'");
+    # here the fish's head points at the arm and the tool goes past the arm's reach
+    data, layout = frozen()
+    layout.heading_deg = 180.0
+    cell = workcell_from_mapping(with_layout(data, layout))
+    far_behind = FishSize(FISH.length, FISH.width, FISH.thickness, FISH.cups_ahead, 0.20)
+    short = [f for f in check_layout(cell, far_behind, VIEW) if "mm behind the fish's" in f.text]
+    slot2 = [f for f in short if f.text.startswith("slot 2:")]
+    assert slot2 and "200 mm behind" in slot2[0].text and not slot2[0].error  # it works mostly
+    assert slot2[0].where == pytest.approx(tuple(layout.slots[1]))
+    assert not [f for f in check_layout(cell, FISH, VIEW) if "mm behind the fish's" in f.text]
+
+
 def test_turning_the_layout_about_the_arm():
     data, layout = frozen()
     quarter = turned(layout, 1)
