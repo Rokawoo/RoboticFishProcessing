@@ -185,13 +185,14 @@ class VirtualArm:
 
     def _joint_path(self, target: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Joint-space path timed as Pilz's PTP: every joint from rest to rest together, the
-        one that takes longest at its scaled limits setting the pace; slowed where any point
-        of the arm (a joint, the TCP, the camera) would pass 90% of the speed limit."""
+        one that takes longest at its scaled limits (with or without a fish) setting the pace;
+        slowed where any point of the arm (a joint, the TCP, the camera) would pass 90% of the
+        speed limit."""
         start = self.world.joints
-        m = self.workcell.motion
+        velocity, acceleration = self.workcell.motion.ptp_scales(self._fish_length > 0)
         delta = np.asarray(target, float) - start
-        speeds = m.ptp_velocity_scale * JOINT_SPEEDS[: len(delta)]
-        accels = m.ptp_acceleration_scale * JOINT_ACCELS[: len(delta)]
+        speeds = velocity * JOINT_SPEEDS[: len(delta)]
+        accels = acceleration * JOINT_ACCELS[: len(delta)]
         lead = int(np.argmax([rest_to_rest_time(abs(d), v, a)
                               for d, v, a in zip(delta, speeds, accels)]))  # fmt: skip
         times, shares = rest_to_rest(abs(delta[lead]), speeds[lead], accels[lead], self.step_s)

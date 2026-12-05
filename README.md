@@ -170,7 +170,7 @@ The cell as shipped, from above, before `cell_yaw_deg` turns all of it about the
 
 > Set the controller's speed limit and collision detection on the pendant. q or Esc in the camera window, or Ctrl+C, stops the arm; if the program dies mid-move, the move finishes.
 
-Every planned move is checked before it runs: no point of the arm faster than `tcp_speed_max`, the zones, the wrist's range, and the arm against itself ([collision_model.yaml](Arm/configs/collision_model.yaml); after changing the gripper, run `python Simulation/make_collision_model.py`). The panel ships slow for the first runs (`tcp_speed_max` 0.10 m/s, point-to-point moves at 10%).
+Every planned move is checked before it runs: no point of the arm faster than `tcp_speed_max`, the zones, the wrist's range, and the arm against itself ([collision_model.yaml](Arm/configs/collision_model.yaml); after changing the gripper, run `python Simulation/make_collision_model.py`). The panel ships slow for the first runs (`tcp_speed_max` 0.10 m/s; point-to-point moves at 10% of the joint limits with a fish on the cups, 30% without; `speed_scale` multiplies them all).
 
 **Down onto a fish** the cups go at most `max_press` (15 mm) past the fish's top as vision measured it, and their lips never come within the table's clearance of the table: `table.z` or the table vision measured next to the fish, whichever is higher, and the table the camera sees on the way down, which stops the move (the fish is tried again). `feel_contact` (stop where the joint torques feel the fish) is off in the panel: turn it on once step 2 below shows the force rise as you push the cups.
 

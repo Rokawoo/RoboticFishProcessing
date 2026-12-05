@@ -1494,12 +1494,20 @@ def test_one_speed_scale_sets_every_speed():
         data["motion"].update(motion)
         return workcell_from_mapping(data)
 
-    base = cell(ptp_velocity_scale=0.4, ptp_acceleration_scale=0.8).motion
-    fast = cell(ptp_velocity_scale=0.4, ptp_acceleration_scale=0.8, speed_scale=1.5).motion
+    scales = {
+        "ptp_velocity_scale": 0.4,
+        "ptp_acceleration_scale": 0.8,
+        "free_ptp_velocity_scale": 0.5,
+        "free_ptp_acceleration_scale": 0.9,
+    }
+    base = cell(**scales).motion
+    fast = cell(**scales, speed_scale=1.5).motion
     for name in ("tcp_speed_max", "approach_speed", "carry_speed", "free_speed"):
         assert getattr(fast, name) == pytest.approx(1.5 * getattr(base, name))
     assert fast.ptp_velocity_scale == pytest.approx(0.6)
-    assert fast.ptp_acceleration_scale == 1.0  # a share of the joint limits: at most all
+    assert fast.free_ptp_velocity_scale == pytest.approx(0.75)
+    # a share of the joint limits: at most all
+    assert fast.ptp_acceleration_scale == fast.free_ptp_acceleration_scale == 1.0
     assert fast.speed_scale == 1.0 and fast.scaled() == fast  # applied once
     assert cell(speed_scale=0.5).motion.free_speed == pytest.approx(0.5 * base.free_speed)
     with pytest.raises(ValueError, match="speed_scale"):

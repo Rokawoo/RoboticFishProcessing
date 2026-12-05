@@ -25,7 +25,7 @@ ControlSys sees only `interfaces.py`: an `Arm`, a `Gripper` and the error codes.
 | `collision.py` | The arm and gripper as spheres: a pose or path running the arm into itself, or into a box |
 | `kinematics.py`, `poses.py` | FR5 kinematics (inverse seeded, so the arm keeps its posture), pose math |
 | `sim.py` | A simulated arm for the cycle tests |
-| `moveit_arm.py` | MoveIt 2 with Pilz: point-to-point and straight moves, blended sequences, each checked by `safety.py`; cancels on Ctrl+C, a stop or a fault |
+| `moveit_arm.py` | MoveIt 2 with Pilz: point-to-point (faster without a fish on the cups) and straight moves, blended sequences, each checked by `safety.py`; cancels on Ctrl+C, a stop or a fault |
 | `fairino.py` | I/O, emergency stop, errors and automatic mode through FAIRINO's command server (`make_ready`: clears errors, automatic, enabled), for firmware 3.7 and newer |
 | `bringup.py` | Starts MoveIt and the driver for a run when nothing is running, stops them after; the launch's first error |
 | `ros_link.py` | One rclpy node spun in the background; the arm's joints from `/joint_states` (the setup editor's Face the arm) |

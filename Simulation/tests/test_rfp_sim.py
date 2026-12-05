@@ -201,8 +201,8 @@ def test_moves_are_timed_like_the_arm_s_planner_from_rest_to_rest():
     turned = world.joints.copy()
     turned[0] += math.radians(20)
     arm.move_joints(turned)
-    m = CELL.motion
-    least = 2 * math.sqrt(math.radians(20) / (m.ptp_acceleration_scale * JOINT_ACCELS[0]))
+    accel = CELL.motion.ptp_scales(holding=False)[1]  # nothing on the cups
+    least = 2 * math.sqrt(math.radians(20) / (accel * JOINT_ACCELS[0]))
     assert arm.moves[-1][1] >= least - 0.01
 
 

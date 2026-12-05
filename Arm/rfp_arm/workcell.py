@@ -170,9 +170,14 @@ class MotionLimits:
     approach_speed: float = 0.05  # m/s, onto the fish (AS-22)
     carry_speed: float = 0.20  # m/s, straight moves with a fish
     free_speed: float = 0.25  # m/s, straight moves without a fish
-    # share of the joint limits; lowered where any point of the arm would be too fast
+    # Point-to-point: shares of the joint limits, lowered where any point of the arm would be
+    # too fast. With a fish on the cups (a carry that can't go straight):
     ptp_velocity_scale: float = 0.30
     ptp_acceleration_scale: float = 0.30
+    # Without one (to look, to the grasp, back): mostly the wrist turning, which hardly moves
+    # the TCP (at 0.10 a half turn took 10 s)
+    free_ptp_velocity_scale: float = 0.30
+    free_ptp_acceleration_scale: float = 0.30
     max_joint_travel_deg: float = 200.0  # a plan that turns a joint further is refused
     goal_tolerance: float = 0.002  # m: a move ending further from its target failed (AS-12)
     planning_time: float = 5.0  # s
@@ -201,8 +206,16 @@ class MotionLimits:
             free_speed=self.free_speed * k,
             ptp_velocity_scale=min(self.ptp_velocity_scale * k, 1.0),
             ptp_acceleration_scale=min(self.ptp_acceleration_scale * k, 1.0),
+            free_ptp_velocity_scale=min(self.free_ptp_velocity_scale * k, 1.0),
+            free_ptp_acceleration_scale=min(self.free_ptp_acceleration_scale * k, 1.0),
             speed_scale=1.0,
         )
+
+    def ptp_scales(self, holding: bool) -> tuple[float, float]:
+        """(velocity, acceleration) scale of a point-to-point move with or without a fish."""
+        if holding:
+            return self.ptp_velocity_scale, self.ptp_acceleration_scale
+        return self.free_ptp_velocity_scale, self.free_ptp_acceleration_scale
 
 
 @dataclass
@@ -409,8 +422,9 @@ class Workcell:
         for name in ("approach_speed", "carry_speed", "free_speed"):
             if not 0 < getattr(limits, name) <= limits.tcp_speed_max:
                 found.append(f"motion.{name} must be above 0 and at most tcp_speed_max")
-        if not 0 < limits.ptp_velocity_scale <= 1 or not 0 < limits.ptp_acceleration_scale <= 1:
-            found.append("motion.ptp_*_scale must be above 0 and at most 1")
+        scales = (*limits.ptp_scales(True), *limits.ptp_scales(False))
+        if not all(0 < scale <= 1 for scale in scales):
+            found.append("motion.*ptp_*_scale must be above 0 and at most 1")
         g = self.grasp
         if not 0 < g.max_press:
             found.append("grasp.max_press must be above 0")

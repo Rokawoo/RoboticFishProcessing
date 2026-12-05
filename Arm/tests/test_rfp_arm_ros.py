@@ -168,7 +168,11 @@ def test_connect_says_what_is_missing(ros):
 # Moves
 # ---------------------------------------------------------------------------
 def test_joint_and_point_to_point_moves_are_planned_checked_and_run(ros):
-    robot, arm = connected(ros)
+    def slower_with_a_fish(data):
+        data["motion"].update(ptp_velocity_scale=0.10, ptp_acceleration_scale=0.15)
+
+    cell = make_workcell(slower_with_a_fish)
+    robot, arm = connected(ros, cell)
     target = down(0.40, -0.10, 0.20)
     arm.move_ptp(target)
     assert np.allclose(tcp(robot), target, atol=1e-4) and np.allclose(
@@ -177,7 +181,8 @@ def test_joint_and_point_to_point_moves_are_planned_checked_and_run(ros):
     request = robot.requests[0]
     assert request.pipeline_id == "pilz_industrial_motion_planner" and request.planner_id == "PTP"
     assert request.group_name == "fairino5_v6_group" and request.start_state.is_diff
-    assert request.max_velocity_scaling_factor == CELL.motion.ptp_velocity_scale
+    scales = (request.max_velocity_scaling_factor, request.max_acceleration_scaling_factor)
+    assert scales == cell.motion.ptp_scales(holding=False) == (0.30, 0.30)  # nothing held
     goal = request.goal_constraints[0]  # joints from the robot model, in the present posture
     names = [j.joint_name for j in goal.joint_constraints]
     planned = np.array([j.position for j in goal.joint_constraints])
@@ -185,6 +190,13 @@ def test_joint_and_point_to_point_moves_are_planned_checked_and_run(ros):
     assert np.allclose(CELL.tcp_of_tip(FR5.fk(planned)), target, atol=1e-6)
     assert np.abs(planned - HOME)[:5].max() < 1.0  # no flip to another posture
     assert len(robot.executed) == 1
+    arm.set_held_fish(0.60)  # a fish on the cups: the slower scales
+    arm.move_ptp(down(0.40, -0.05, 0.20))
+    held = robot.requests[-1]
+    scales = (held.max_velocity_scaling_factor, held.max_acceleration_scaling_factor)
+    assert scales == cell.motion.ptp_scales(holding=True) == (0.10, 0.15)
+    arm.set_held_fish(0.0)
+    arm.move_ptp(target)
 
     class NoSolution(type(arm._chain)):  # the model's IK finds nothing: MoveIt's (a pose goal)
         def ik(self, target, seed, iterations=200):

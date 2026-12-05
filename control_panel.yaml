@@ -26,8 +26,10 @@ workcell:
     approach_speed: 0.03        # m/s down over the fish (onto it, if the arm can't feel)
     carry_speed: 0.08           # m/s with a fish
     free_speed: 0.10            # m/s without
-    ptp_velocity_scale: 0.10    # share of the joint speed limits on point-to-point moves
+    ptp_velocity_scale: 0.10    # share of the joint speed limits, point-to-point with a fish
     ptp_acceleration_scale: 0.10  # and of their accelerations
+    free_ptp_velocity_scale: 0.30  # the same without one (looks, to the grasp: mostly the wrist)
+    free_ptp_acceleration_scale: 0.30
   grasp:
     feel_contact: false         # true once --mode check shows the force rise as you push the cups
     feel_speed: 0.02            # m/s down onto the fish, in one move, until it pushes back
