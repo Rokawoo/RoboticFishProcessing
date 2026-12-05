@@ -108,7 +108,7 @@ The arm picks every fish in the pick area and places it in a slot, the slots in 
 
 ## Set up the workcell
 
-[Arm/configs/workcell.yaml](Arm/configs/workcell.yaml) holds the cell's geometry; speeds, forces and the other limits are in [control_panel.yaml](control_panel.yaml). It holds the robot PC's cell with `verified: false`: the real arm won't move until the cell is checked and the panel says `verified: true`.
+[Arm/configs/workcell.yaml](Arm/configs/workcell.yaml) holds the cell's geometry; speeds, forces and the other limits are in [control_panel.yaml](control_panel.yaml). It holds the robot PC's cell, measured, calibrated and verified (`verified: true`). Saving a changed layout sets it back to `false`, and the real arm won't move until the cell is checked again and the panel says `true`.
 
 ### Lay it out in 3D
 
@@ -172,7 +172,7 @@ The cell as shipped, from above, before `cell_yaw_deg` turns all of it about the
 
 Every planned move is checked before it runs: no point of the arm faster than `tcp_speed_max`, the zones, the wrist's range, and the arm against itself ([collision_model.yaml](Arm/configs/collision_model.yaml); after changing the gripper, run `python Simulation/make_collision_model.py`). The panel ships slow for the first runs (`tcp_speed_max` 0.10 m/s; point-to-point moves at 10% of the joint limits with a fish on the cups, 30% without; `speed_scale` multiplies them all).
 
-**Down onto a fish** the cups go at most `max_press` (15 mm) past the fish's top as vision measured it, and their lips never come within the table's clearance of the table: `table.z` or the table vision measured next to the fish, whichever is higher, and the table the camera sees on the way down, which stops the move (the fish is tried again). `feel_contact` (stop where the joint torques feel the fish) is off in the panel: turn it on once step 2 below shows the force rise as you push the cups.
+**Down onto a fish** the cups press `press_distance` (40 mm in the panel) and never more than `max_press` (55 mm) past the fish's top as vision measured it, and their lips never come within the table's clearance of the table: `table.z` or the table vision measured next to the fish, whichever is higher, and the table the camera sees on the way down, which stops the move (the fish is tried again). `feel_contact` (stop where the joint torques feel the fish) is off in the panel: turn it on once step 2 below shows the force rise as you push the cups.
 
 **Once, on the robot PC** (Ubuntu 22.04, controller at 192.168.58.2):
 

@@ -12,7 +12,7 @@ Settings: the `simulation` section of [control_panel.yaml](../control_panel.yaml
 | Vision: the trained model, depth, fish list, hold check (`rfp_vision`) | `render.py`: the camera's color and depth, the 3D window |
 | Grasp planning and sequence, every safety check (`rfp_arm`) | `devices.py`: the arm and the vacuum |
 
-- **Camera:** color and depth as the D405 gives them, with the lens of `vision.hfov_deg`, 0.5 mm depth noise, no depth outside 0.07-1.0 m or beside a depth step. Not modeled: holes on shiny skin, exposure, blur, shadows. `detector: truth` uses the renderer's outlines instead of the model.
+- **Camera:** color and depth as the D405 gives them, with the lens of `vision.hfov_deg`, a stereo camera's depth noise (about 4 mm at 0.5 m, growing with the distance squared; half of it stays from frame to frame while the camera is still), no depth outside 0.07-1.0 m or beside a depth step. Not modeled: holes on shiny skin, exposure, blur, shadows. `detector: truth` uses the renderer's outlines instead of the model.
 - **Motion:** timed as MoveIt's Pilz planner times it on the FR5 (speeding up and slowing down at the joints' limits); lift, carry and lower as one blended move.
 - **Contact:** each cup touches within 2 mm and pushes back at 500 N/m, which is what the arm feels; the vacuum holds a fish when 5 of 6 cups touch. A placed fish is taken away once the next is on the cups. `drop: lift` or `carry` loses the fish on the way, to test drop detection.
 - **Fish:** `placement: anywhere` lays each anywhere in the pick area at any heading, as real fish lie; `view` only where one look sees all of it (the easy case).
@@ -31,7 +31,7 @@ Settings: the `simulation` section of [control_panel.yaml](../control_panel.yaml
 | `--fish-length 0.79` | The big prints (default: the panel's `fish_length`, 0.60 m) |
 | `--placement view`, `--any-size`, `--no-hold-check`, `--detector truth`, `--panel` | Easier scenes, no size refusals, holds confirmed by a vacuum switch (faster), the renderer's outlines, another control panel |
 
-GPU inference can differ by a pixel between runs, which can tip a fish lying right at a limit.
+Runs of the same code still differ a little: renders of the same view differ by one color level in a few hundred pixels, and GPU inference by a pixel, which can tip a fish lying right at a limit; and the fish list's age (`fish_list_max_age_s`) is wall-clock time, so a busy CPU makes a look stale. Run benchmarks alone, and judge a change by the scenes it acts in.
 
 ## Other simulators
 

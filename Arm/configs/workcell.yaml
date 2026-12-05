@@ -2,8 +2,8 @@
 # middle of the base), in meters and degrees. Speeds and limits: control_panel.yaml (a setting
 # is in one file or the other). Unknown entries are errors.
 #
-# !! PLACEHOLDERS until the cell is measured: measure the table, zones and tool, teach the
-# !! observation poses, calibrate the camera, then set `verified: true` in control_panel.yaml.
+# The robot PC's cell: measured, the camera calibrated, verified in control_panel.yaml. After a
+# change, check it again (--mode check, a dry run) before setting `verified: true` there.
 
 robot:
   group: fairino5_v6_group        # MoveIt planning group
