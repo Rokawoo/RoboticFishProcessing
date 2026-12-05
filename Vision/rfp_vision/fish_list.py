@@ -248,7 +248,8 @@ class FishLocator:
         failed: set[str] = set()
         if detection.conf < s.min_confidence:
             failed.add("low_confidence")
-        if touches_border(polygon, frame.size, s.border_margin_px):
+        widen = 1.0  # of the margin at the image's edge
+        if touches_border(polygon, frame.size, widen * s.border_margin_px):
             failed.add("out_of_frame")
 
         fish = Fish(fish_id, False, "none", detection.conf, None, None, None, 0.0, 0.0, 0.0, None,
@@ -280,8 +281,8 @@ class FishLocator:
                     fish.mask_polygon = polygon
                     _, centroid_px, _ = fish_heading.polygon_moments(polygon)
                     failed.discard("out_of_frame")  # the model's outline took in more
-                    # twice the margin: depth's edge moves a few px from frame to frame
-                    if touches_border(polygon, frame.size, 2 * s.border_margin_px):
+                    widen = 2.0  # depth's edge moves a few px from frame to frame
+                    if touches_border(polygon, frame.size, widen * s.border_margin_px):
                         failed.add("out_of_frame")
         if depth and s.measure_table and not fish.raised:
             around = self._table_around(frame, polygon, t_base_camera)
@@ -332,7 +333,7 @@ class FishLocator:
         fish.total_length = float(along.max() - along.min())
         fish.seen_span = (float(along.min()), float(along.max()))
         if "out_of_frame" in failed:  # which end runs out of the image (H-10, in {B})
-            edge = fish_heading.at_border(polygon, frame.size, s.border_margin_px)
+            edge = fish_heading.at_border(polygon, frame.size, widen * s.border_margin_px)
             share = (along[edge] - along.min()) / max(fish.total_length, 1e-9)
             fish.cut_ends = (bool((share <= 0.25).any()), bool((share >= 0.75).any()))
         rise = middle_plane = None

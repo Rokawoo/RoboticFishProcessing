@@ -1004,3 +1004,29 @@ def test_a_fish_beside_another_is_measured_whole():
     twice = [*detections, Detection(0, 0.4, detections[0].box, head)]
     again = measured(locator(**stand_in).locate(frame, twice, HIGH), near[0])
     assert np.hypot(*(again.middle[:2] - near[0])) < 0.01
+
+
+def test_a_depth_outline_cut_off_at_the_edge_says_which_end(monkeypatch):
+    # A depth outline is cut off within twice the border margin (depth's edge moves a few px
+    # from frame to frame); its end there must be marked too, or its middle isn't guessed past
+    # it (Fish.estimate) and the next look aims at the same place
+    from rfp_vision.depth_fish import DepthFish
+
+    z = HIGH[2, 3] - (TABLE_Z + 0.05)  # the outline's plane: half the fish's height
+    frame, (detection,) = rounded_fish([(0.40, -0.30, ALONG_Y)])
+    y = -0.30 + (12 - detection.polygon[:, 0].min()) * z / K.fx  # its tail 12 px from the edge
+    frame, (detection,) = rounded_fish([(0.40, y, ALONG_Y)])
+    assert detection.polygon[:, 0].min() == pytest.approx(12, abs=0.5)
+
+    def as_the_model(frame, polygon, t_base_camera, settings, others=()):
+        outline = pixels_on_plane(K, t_base_camera, polygon, TABLE_Z + 0.05)
+        return DepthFish(polygon, outline, 0.10, TABLE_Z, 0.0, 0.0, 0.10)
+
+    monkeypatch.setattr("rfp_vision.fish_list.fish_from_depth", as_the_model)
+    stand_in = {"fish_type": "stand_in", "pick_area": ((0.0, 0.8), (-0.8, 0.5))}
+    model = locator(**stand_in).locate(frame, [detection], HIGH).fish[0]
+    assert "out_of_frame" not in model.failures  # 12 px: inside the model outline's margin
+    fish = locator(depth_outline="always", **stand_in).locate(frame, [detection], HIGH).fish[0]
+    assert fish.failure_code == "out_of_frame"
+    toward_head = np.array([math.cos(ALONG_Y), math.sin(ALONG_Y)])
+    assert (fish.estimate(0.80)[0] - fish.seen_at[:2]) @ toward_head < -0.05  # on past the tail
